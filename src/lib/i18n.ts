@@ -39,10 +39,14 @@ export interface TranslationDictionary {
     minDrugsError: string;
     apiErrorFallback: string;
     networkError: string;
+    hydratingFromUrl: string;
+    unmatchedUrlDrugsWarning: (terms: string[]) => string;
   };
   results: {
     ariaLabel: string;
     dossierTitle: string;
+    copyLink: string;
+    linkCopied: string;
     dossierDescriptionBefore: string;
     dossierDescriptionAfter: string;
     pairsAnalyzed: string;
@@ -156,10 +160,17 @@ export const translations: Record<Region, TranslationDictionary> = {
       apiErrorFallback: "Unable to complete the check against openFDA labels.",
       networkError:
         "Network error while reaching the interaction check service. Please try again.",
+      hydratingFromUrl: "Loading medications from shared link...",
+      unmatchedUrlDrugsWarning: (terms) =>
+        terms.length === 1
+          ? `Could not match "${terms[0]}" from the shared link in RxNorm.`
+          : `Could not match ${terms.map((term) => `"${term}"`).join(", ")} from the shared link in RxNorm.`,
     },
     results: {
       ariaLabel: "Drug label cross-reference results",
       dossierTitle: "Cross-reference dossier",
+      copyLink: "Copy link",
+      linkCopied: "Link copied",
       dossierDescriptionBefore: "Direct and pharmacological class review across",
       dossierDescriptionAfter: "sections.",
       pairsAnalyzed: "Pairs analyzed",
@@ -290,10 +301,17 @@ export const translations: Record<Region, TranslationDictionary> = {
         "Não foi possível concluir a verificação nas bulas da ANVISA.",
       networkError:
         "Erro de rede ao acessar o serviço de verificação. Tente novamente.",
+      hydratingFromUrl: "Carregando medicamentos do link compartilhado...",
+      unmatchedUrlDrugsWarning: (terms) =>
+        terms.length === 1
+          ? `Não foi possível encontrar "${terms[0]}" do link compartilhado na ANVISA.`
+          : `Não foi possível encontrar ${terms.map((term) => `"${term}"`).join(", ")} do link compartilhado na ANVISA.`,
     },
     results: {
       ariaLabel: "Resultados da referência cruzada de bulas",
       dossierTitle: "Dossiê de referência cruzada",
+      copyLink: "Copiar link",
+      linkCopied: "Link copiado",
       dossierDescriptionBefore:
         "Análise direta e por classe farmacológica nas seções de",
       dossierDescriptionAfter: ".",

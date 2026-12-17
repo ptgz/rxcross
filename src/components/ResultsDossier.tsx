@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { translations, type TranslationDictionary } from "@/lib/i18n";
+import { buildShareUrl } from "@/lib/share-url";
 import type {
   CheckInteractionsResponse,
   PairInteractionResult,
@@ -102,6 +103,8 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
   const [expandedSections, setExpandedSections] = useState<
     Record<string, boolean>
   >({});
+  const [copiedLink, setCopiedLink] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const region: Region = report.region === "br" ? "br" : "us";
   const isBr = region === "br";
@@ -109,6 +112,39 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
 
   const drugsWithBoxed = report.drugs.filter((d) => d.hasBoxedWarning);
   const missingDrugs = report.drugs.filter((d) => !d.foundInOpenFda);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyLink() {
+    const shareUrl = buildShareUrl(region, report.drugs, window.location.href);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = shareUrl;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    }
+
+    setCopiedLink(true);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedLink(false);
+    }, 2000);
+  }
 
   function toggleSection(matchKey: string) {
     setExpandedSections((prev) => ({
@@ -125,9 +161,54 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
       {/* 1. Clinical Summary Ledger */}
       <div className="flex flex-col gap-6 border-b border-border pb-6 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0 max-w-xl">
-          <h2 className="font-serif text-2xl font-medium tracking-tight text-ink">
-            {t.dossierTitle}
-          </h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="font-serif text-2xl font-medium tracking-tight text-ink">
+              {t.dossierTitle}
+            </h2>
+            <button
+              type="button"
+              onClick={() => void handleCopyLink()}
+              aria-live="polite"
+              className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors ${
+                copiedLink
+                  ? "border-accent/40 bg-accent-soft text-accent"
+                  : "border-border bg-paper text-muted hover:border-border-strong hover:text-ink"
+              }`}
+            >
+              {copiedLink ? (
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  className="h-3.5 w-3.5"
+                >
+                  <path
+                    d="M3.5 8.5 6.5 11.5 12.5 4.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              ) : (
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  className="h-3.5 w-3.5"
+                >
+                  <path
+                    d="M6.75 9.25 9.25 6.75M5.5 10.5l-1.25 1.25a2.121 2.121 0 1 1-3-3L2.5 7.5m8-2 1.25-1.25a2.121 2.121 0 1 1 3 3L13.5 8.5"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              )}
+              <span>{copiedLink ? t.linkCopied : t.copyLink}</span>
+            </button>
+          </div>
           <p className="mt-1 text-sm text-muted">
             {t.dossierDescriptionBefore}{" "}
             <span className="text-ink">{t.sections.drug_interactions}</span>,{" "}

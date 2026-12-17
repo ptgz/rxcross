@@ -1,12 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { translations } from "@/lib/i18n";
-import type { CheckInteractionsResponse, Region, SelectedDrug } from "@/lib/types";
+import {
+  MAX_SHARE_DRUGS,
+  parseShareDrugsParam,
+  pickBestDrugSuggestion,
+  replaceShareUrl,
+} from "@/lib/share-url";
+import type {
+  CheckInteractionsResponse,
+  DrugSuggestion,
+  Region,
+  SelectedDrug,
+} from "@/lib/types";
 import { DrugSearchInput } from "./DrugSearchInput";
 import { ResultsDossier } from "./ResultsDossier";
 
-const MAX_DRUGS = 8;
+const MAX_DRUGS = MAX_SHARE_DRUGS;
 
 interface ClinicalExample {
   id: string;
@@ -98,7 +109,9 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
   const [selectedDrugs, setSelectedDrugs] = useState<SelectedDrug[]>([]);
   const [report, setReport] = useState<CheckInteractionsResponse | null>(null);
   const [isChecking, setIsChecking] = useState(false);
+  const [isHydratingFromUrl, setIsHydratingFromUrl] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [urlWarning, setUrlWarning] = useState<string | null>(null);
 
   const isBr = region === "br";
   const t = translations[region].checker;
@@ -115,6 +128,7 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
       return [...prev, drug];
     });
     setErrorMessage(null);
+    setUrlWarning(null);
   }
 
   function handleRemoveDrug(normalizedName: string) {
@@ -123,55 +137,171 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
     );
     setReport(null);
     setErrorMessage(null);
+    setUrlWarning(null);
   }
 
   function handleClear() {
     setSelectedDrugs([]);
     setReport(null);
     setErrorMessage(null);
+    setUrlWarning(null);
+    replaceShareUrl(region, []);
   }
 
-  async function runCheck(drugsToCheck: SelectedDrug[]) {
-    if (drugsToCheck.length < 2) {
-      setErrorMessage(t.minDrugsError);
-      return;
-    }
-
-    setIsChecking(true);
-    setErrorMessage(null);
-
-    try {
-      const response = await fetch("/api/check", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ region, drugs: drugsToCheck }),
-      });
-
-      const data = (await response.json()) as CheckInteractionsResponse & {
-        error?: string;
-      };
-
-      if (!response.ok) {
-        setReport(null);
-        setErrorMessage(data.error ?? t.apiErrorFallback);
+  const runCheck = useCallback(
+    async (drugsToCheck: SelectedDrug[], signal?: AbortSignal) => {
+      if (drugsToCheck.length < 2) {
+        setErrorMessage(t.minDrugsError);
         return;
       }
 
-      setReport(data);
-    } catch {
-      setReport(null);
-      setErrorMessage(t.networkError);
-    } finally {
-      setIsChecking(false);
+      replaceShareUrl(region, drugsToCheck);
+      setIsChecking(true);
+      setErrorMessage(null);
+
+      try {
+        const response = await fetch("/api/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ region, drugs: drugsToCheck }),
+          signal,
+        });
+
+        const data = (await response.json()) as CheckInteractionsResponse & {
+          error?: string;
+        };
+
+        if (signal?.aborted) return;
+
+        if (!response.ok) {
+          setReport(null);
+          setErrorMessage(data.error ?? t.apiErrorFallback);
+          return;
+        }
+
+        setReport(data);
+      } catch (err) {
+        if ((err as Error).name === "AbortError" || signal?.aborted) {
+          return;
+        }
+        setReport(null);
+        setErrorMessage(t.networkError);
+      } finally {
+        if (!signal?.aborted) {
+          setIsChecking(false);
+        }
+      }
+    },
+    [region, t.apiErrorFallback, t.minDrugsError, t.networkError]
+  );
+
+  // Hydrate drugs from ?drugs=... on initial mount and auto-run the check
+  useEffect(() => {
+    const terms = parseShareDrugsParam(window.location.search);
+    if (terms.length < 2) return;
+
+    const controller = new AbortController();
+
+    async function hydrateAndRun() {
+      setIsHydratingFromUrl(true);
+      setErrorMessage(null);
+      setUrlWarning(null);
+
+      try {
+        const lookups = await Promise.all(
+          terms.map(async (term) => {
+            try {
+              const res = await fetch(
+                `/api/drugs?q=${encodeURIComponent(term)}&region=${region}`,
+                { signal: controller.signal }
+              );
+              if (!res.ok) {
+                return { term, drug: null as SelectedDrug | null };
+              }
+              const data = (await res.json()) as {
+                suggestions?: DrugSuggestion[];
+              };
+              const best = pickBestDrugSuggestion(term, data.suggestions ?? []);
+              if (!best) {
+                return { term, drug: null as SelectedDrug | null };
+              }
+              return {
+                term,
+                drug: {
+                  rxcui: best.rxcui,
+                  slug: best.slug,
+                  name: best.name,
+                  normalizedName: best.normalizedName,
+                } as SelectedDrug,
+              };
+            } catch (err) {
+              if ((err as Error).name === "AbortError") {
+                throw err;
+              }
+              return { term, drug: null as SelectedDrug | null };
+            }
+          })
+        );
+
+        if (controller.signal.aborted) return;
+
+        const resolved: SelectedDrug[] = [];
+        const unmatched: string[] = [];
+
+        for (const item of lookups) {
+          if (!item.drug) {
+            unmatched.push(item.term);
+            continue;
+          }
+          const isDuplicate = resolved.some(
+            (existing) =>
+              existing.normalizedName.toLowerCase() ===
+                item.drug!.normalizedName.toLowerCase() ||
+              (existing.rxcui &&
+                item.drug!.rxcui &&
+                existing.rxcui === item.drug!.rxcui) ||
+              (existing.slug &&
+                item.drug!.slug &&
+                existing.slug === item.drug!.slug)
+          );
+          if (!isDuplicate && resolved.length < MAX_DRUGS) {
+            resolved.push(item.drug);
+          }
+        }
+
+        setSelectedDrugs(resolved);
+        if (unmatched.length > 0) {
+          setUrlWarning(t.unmatchedUrlDrugsWarning(unmatched));
+        }
+        setIsHydratingFromUrl(false);
+
+        if (resolved.length >= 2) {
+          await runCheck(resolved, controller.signal);
+        }
+      } catch (err) {
+        if ((err as Error).name === "AbortError" || controller.signal.aborted) {
+          return;
+        }
+        setIsHydratingFromUrl(false);
+        setErrorMessage(t.networkError);
+      }
     }
-  }
+
+    void hydrateAndRun();
+
+    return () => {
+      controller.abort();
+    };
+  }, [region, runCheck, t]);
 
   function handleRunExample(exampleDrugs: SelectedDrug[]) {
     setSelectedDrugs(exampleDrugs);
+    setUrlWarning(null);
     void runCheck(exampleDrugs);
   }
 
-  const canCheck = selectedDrugs.length >= 2 && !isChecking;
+  const isBusy = isChecking || isHydratingFromUrl;
+  const canCheck = selectedDrugs.length >= 2 && !isBusy;
 
   return (
     <div>
@@ -204,7 +334,12 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
             )}
           </div>
 
-          {selectedDrugs.length === 0 ? (
+          {isHydratingFromUrl && selectedDrugs.length === 0 ? (
+            <p className="mt-2.5 inline-flex items-center gap-2 text-sm text-muted">
+              <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
+              {t.hydratingFromUrl}
+            </p>
+          ) : selectedDrugs.length === 0 ? (
             <p className="mt-2.5 text-sm text-muted">{t.emptyList}</p>
           ) : (
             <ul className="mt-2.5 flex flex-wrap gap-2">
@@ -255,7 +390,7 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
               <button
                 key={example.id}
                 type="button"
-                disabled={isChecking}
+                disabled={isBusy}
                 onClick={() => handleRunExample(example.drugs)}
                 className="rounded-sm border border-border bg-paper px-2.5 py-1 text-xs text-ink transition-colors hover:border-accent hover:bg-accent-soft hover:text-accent disabled:opacity-50"
                 title={example.note}
@@ -271,16 +406,25 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
             onClick={() => void runCheck(selectedDrugs)}
             className="inline-flex shrink-0 items-center justify-center gap-2 rounded-md bg-accent px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-border-strong disabled:text-surface"
           >
-            {isChecking ? (
+            {isBusy ? (
               <>
                 <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                {t.checkingButton}
+                {isHydratingFromUrl ? t.hydratingFromUrl : t.checkingButton}
               </>
             ) : (
               t.checkButton
             )}
           </button>
         </div>
+
+        {urlWarning && (
+          <p
+            role="status"
+            className="mt-4 rounded-sm border border-amber-border bg-amber-highlight/45 px-3.5 py-2.5 text-xs text-amber-ink"
+          >
+            {urlWarning}
+          </p>
+        )}
 
         {errorMessage && (
           <p

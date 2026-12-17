@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { translations } from "@/lib/i18n";
+import { parseRegionParam, replaceShareUrl } from "@/lib/share-url";
 import type { Region } from "@/lib/types";
 import { DisclaimerBar } from "./DisclaimerBar";
 import { InteractionChecker } from "./InteractionChecker";
@@ -21,7 +22,7 @@ function subscribeRegion(onStoreChange: () => void): () => void {
 
 function getClientRegionSnapshot(): Region {
   const params = new URLSearchParams(window.location.search);
-  return params.get("region")?.toLowerCase() === "br" ? "br" : "us";
+  return parseRegionParam(params.get("region"));
 }
 
 function getServerRegionSnapshot(): Region {
@@ -42,13 +43,7 @@ export function RxCrossWorkspace() {
   }, [t.lang]);
 
   function handleRegionChange(nextRegion: Region) {
-    const url = new URL(window.location.href);
-    if (nextRegion === "us") {
-      url.searchParams.delete("region");
-    } else {
-      url.searchParams.set("region", nextRegion);
-    }
-    window.history.replaceState(null, "", url.toString());
+    replaceShareUrl(nextRegion, []);
     window.dispatchEvent(new Event(REGION_CHANGE_EVENT));
   }
 

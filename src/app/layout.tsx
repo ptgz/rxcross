@@ -17,7 +17,7 @@ const newsreader = Newsreader({
   display: "swap",
 });
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://rxcross.ptgz.dev";
 
 const title = "RxCross — FDA & ANVISA Drug Label Interaction Checker";
 const description =
@@ -29,6 +29,7 @@ export const metadata: Metadata = {
   description,
   openGraph: {
     type: "website",
+    url: "https://rxcross.ptgz.dev",
     siteName: "RxCross",
     title,
     description,

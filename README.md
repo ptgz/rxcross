@@ -68,7 +68,7 @@ When a selected medication has no official label in the active region (for examp
 
 ### Route Handlers
 - `GET /api/drugs?q=...&region=us|br` — Proxies RxNorm (`region=us`, default) filtering strictly to `IN` and `MIN` concepts, or Prescri's ANVISA `/busca` endpoint (`region=br`, minimum 3 characters, 400ms client debounce).
-- `POST /api/check` — Accepts `{ region?: "us" | "br", drugs }` (2–8 drugs), fetches FDA labels from openFDA or ANVISA *bulas* from Prescri in parallel, performs bidirectional multi-tier pairwise cross-checking, extracts sentence-aware deduplicated excerpts, flags `boxed_warning` notices, and returns structured error states for missing labels (`404`), missing `PRESCRI_API_KEY` (`503`), or rate limits (`429`).
+- `POST /api/check` — Accepts `{ region?: "us" | "br", drugs }` (2–8 drugs), fetches FDA labels from openFDA or ANVISA *bulas* from Prescri in parallel, performs bidirectional multi-tier pairwise cross-checking, extracts sentence-aware deduplicated excerpts, flags `boxed_warning` notices, and returns structured per-drug `NOT_FOUND` states inside the HTTP `200` report when labels are missing, while returning `503` for missing `PRESCRI_API_KEY` and `429` for rate limits.
 
 ### Project Structure
 
@@ -77,7 +77,10 @@ src/
 ├── app/
 │   ├── api/
 │   │   ├── drugs/route.ts         # GET /api/drugs?q=...&region=us|br (RxNorm / Prescri ANVISA)
-│   │   └── check/route.ts         # POST /api/check (openFDA / ANVISA bula cross-checker)
+│   │   └── check/
+│   │       ├── __tests__/
+│   │       │   └── route.test.ts  # Unit tests for POST /api/check input validation
+│   │       └── route.ts           # POST /api/check (openFDA / ANVISA bula cross-checker)
 │   ├── globals.css                # Clinical palette tokens, print rules, and base styles
 │   ├── icon.svg                   # Application favicon / brand mark
 │   ├── layout.tsx                 # Newsreader + IBM Plex Sans fonts and metadataBase
@@ -96,6 +99,7 @@ src/
     ├── __tests__/
     │   ├── drug-aliases.test.ts   # Unit tests for EN↔PT drug alias map & heuristics
     │   ├── matching.test.ts       # Unit tests for multi-tier matching, dedup & guards
+    │   ├── prescri.test.ts        # Unit tests for Prescri ANVISA client & bula parsing
     │   └── rate-limit.test.ts     # Unit tests for in-memory per-IP rate limiter
     ├── drug-aliases.ts            # Cross-region EN↔PT alias map and orthography heuristics
     ├── i18n.ts                    # Bilingual EN / PT-BR UI copy dictionary

@@ -4,6 +4,7 @@ import type { DrugLabelRecord, SelectedDrug } from "./types";
 
 const OPENFDA_BASE_URL = "https://api.fda.gov/drug/label.json";
 const CACHE_TTL_SECONDS = 86400 * 7;
+const FETCH_TIMEOUT_MS = 8000;
 
 interface OpenFdaLabelResult {
   set_id?: string;
@@ -56,6 +57,7 @@ async function queryOpenFda(
   const response = await fetch(url, {
     headers: { Accept: "application/json" },
     next: { revalidate: CACHE_TTL_SECONDS },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
 
   if (response.status === 404) {

@@ -2,6 +2,7 @@ import type { DrugSuggestion } from "./types";
 
 const RXNORM_BASE_URL = "https://rxnav.nlm.nih.gov/REST";
 const CACHE_TTL_SECONDS = 86400 * 7;
+const FETCH_TIMEOUT_MS = 8000;
 
 /**
  * Only accept pure active ingredients (IN) and multi-ingredient combinations (MIN).
@@ -130,6 +131,7 @@ async function fetchRxNormJson<T>(url: string): Promise<T | null> {
   const response = await fetch(url, {
     headers: { Accept: "application/json" },
     next: { revalidate: CACHE_TTL_SECONDS },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
 
   if (!response.ok) {

@@ -13,6 +13,7 @@ import type {
 
 const PRESCRI_BASE_URL = "https://remedios.prescri.com.br/api/public/v1";
 const CACHE_TTL_SECONDS = 86400 * 7;
+const FETCH_TIMEOUT_MS = 8000;
 
 export type PrescriErrorCode =
   | "MISSING_API_KEY"
@@ -199,6 +200,7 @@ export async function searchPrescriDrugs(query: string): Promise<DrugSuggestion[
       "x-api-key": apiKey,
     },
     next: { revalidate: CACHE_TTL_SECONDS },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
 
   if (response.status === 429) {
@@ -409,6 +411,7 @@ async function requestBulaBySlug(
       "x-api-key": apiKey,
     },
     next: { revalidate: CACHE_TTL_SECONDS },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
 
   if (response.status === 404) {

@@ -31,8 +31,6 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
-      - name: Typecheck
-        run: npx tsc --noEmit
 
       - name: Run unit tests
         run: npm test

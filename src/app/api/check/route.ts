@@ -6,17 +6,15 @@ import { createRateLimiter, getClientIp } from "@/lib/rate-limit";
 import { normalizeDrugName, toTitleCase } from "@/lib/rxnorm";
 import type { Region, SelectedDrug } from "@/lib/types";
 
-interface CheckRequestBody {
-  region?: Region;
-  drugs?: Array<{
-    rxcui?: string;
-    slug?: string;
-    name?: string;
-    normalizedName?: string;
-  }>;
+interface ValidatedDrugInput {
+  rxcui?: string;
+  slug?: string;
+  name: string;
+  normalizedName?: string;
 }
 
 const MAX_DRUGS_PER_CHECK = 8;
+const MAX_DRUG_FIELD_LENGTH = 100;
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 
 const checkRateLimiter = createRateLimiter({
@@ -24,8 +22,64 @@ const checkRateLimiter = createRateLimiter({
   windowMs: 60_000,
 });
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function parseRegion(raw?: string): Region {
   return raw?.toLowerCase() === "br" ? "br" : "us";
+}
+
+function validateDrugItem(
+  item: unknown
+): { ok: true; value: ValidatedDrugInput } | { ok: false; error: string } {
+  if (!isPlainObject(item)) {
+    return { ok: false, error: "Each medication entry must be a valid object." };
+  }
+
+  if (typeof item.name !== "string" || item.name.trim().length === 0) {
+    return {
+      ok: false,
+      error: "Each medication entry must include a non-empty string name.",
+    };
+  }
+
+  const trimmedName = item.name.trim();
+  if (trimmedName.length > MAX_DRUG_FIELD_LENGTH) {
+    return {
+      ok: false,
+      error: `Medication name must be at most ${MAX_DRUG_FIELD_LENGTH} characters.`,
+    };
+  }
+
+  const optionalFields = ["normalizedName", "rxcui", "slug"] as const;
+  for (const field of optionalFields) {
+    const val = item[field];
+    if (val === undefined) continue;
+    if (typeof val !== "string") {
+      return {
+        ok: false,
+        error: `Medication ${field} must be a string when provided.`,
+      };
+    }
+    if (val.trim().length > MAX_DRUG_FIELD_LENGTH) {
+      return {
+        ok: false,
+        error: `Medication ${field} must be at most ${MAX_DRUG_FIELD_LENGTH} characters.`,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    value: {
+      name: trimmedName,
+      normalizedName:
+        typeof item.normalizedName === "string" ? item.normalizedName.trim() : undefined,
+      rxcui: typeof item.rxcui === "string" ? item.rxcui.trim() : undefined,
+      slug: typeof item.slug === "string" ? item.slug.trim() : undefined,
+    },
+  };
 }
 
 export async function POST(request: NextRequest) {
@@ -47,10 +101,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: CheckRequestBody;
+  let body: unknown;
 
   try {
-    body = (await request.json()) as CheckRequestBody;
+    body = await request.json();
   } catch {
     return NextResponse.json(
       { error: "Invalid request body. Send a JSON payload with a list of drugs." },
@@ -58,7 +112,21 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const region = parseRegion(body.region);
+  if (!isPlainObject(body)) {
+    return NextResponse.json(
+      { error: "Invalid request body. Expected a JSON object." },
+      { status: 400, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  if (body.region !== undefined && typeof body.region !== "string") {
+    return NextResponse.json(
+      { error: "Invalid region parameter. Expected 'us' or 'br'." },
+      { status: 400, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const region = parseRegion(body.region as string | undefined);
 
   if (!Array.isArray(body.drugs) || body.drugs.length < 2) {
     return NextResponse.json(
@@ -76,6 +144,18 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const validatedDrugs: ValidatedDrugInput[] = [];
+  for (const item of body.drugs) {
+    const result = validateDrugItem(item);
+    if (!result.ok) {
+      return NextResponse.json(
+        { error: result.error },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    validatedDrugs.push(result.value);
+  }
+
   if (region === "br" && !getPrescriApiKey()) {
     return NextResponse.json(
       {
@@ -89,8 +169,8 @@ export async function POST(request: NextRequest) {
 
   // Normalize and deduplicate requested drugs
   const deduped = new Map<string, SelectedDrug>();
-  for (const raw of body.drugs) {
-    const rawName = (raw.name ?? raw.normalizedName ?? "").trim();
+  for (const raw of validatedDrugs) {
+    const rawName = raw.name;
     if (!rawName) continue;
 
     const normalized = normalizeDrugName(raw.normalizedName || rawName).toLowerCase();
@@ -98,8 +178,8 @@ export async function POST(request: NextRequest) {
 
     if (!deduped.has(normalized)) {
       deduped.set(normalized, {
-        rxcui: (raw.rxcui ?? "").trim(),
-        slug: raw.slug?.trim() || undefined,
+        rxcui: raw.rxcui ?? "",
+        slug: raw.slug || undefined,
         name: toTitleCase(normalized),
         normalizedName: normalized,
       });

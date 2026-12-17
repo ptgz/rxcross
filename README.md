@@ -20,7 +20,7 @@ Skip the empty search box and open a pre-populated cross-reference dossier direc
 
 ## Overview & Stack
 
-- **Framework:** Next.js 16 (App Router, Route Handlers, native `fetch` caching with `revalidate: 86400`)
+- **Framework:** Next.js 16 (App Router, Route Handlers, native `fetch` caching with 7-day `revalidate: 604800`)
 - **Language:** TypeScript
 - **Styling:** Tailwind CSS v4 with editorial clinical typography (**Newsreader** + **IBM Plex Sans**)
 - **Testing:** `Vitest` (unit tests for matching, deduplication, shared risks, cross-sensitivity guards, and cross-region drug alias heuristics)
@@ -41,7 +41,7 @@ The National Library of Medicine **discontinued the RxNav Drug Interaction API i
 1. **RxNorm API (`/REST/drugs.json`, `/REST/approximateTerm.json`, and `/REST/rxcui/{id}/properties.json`)** — used strictly for drug name normalization and `RxCUI` resolution. Suggestions are filtered to pure active ingredients (`IN`) and multi-ingredient combinations (`MIN`), discarding dosage-form and packaged product types (`DFG`, `SCD`, `SBD`, `SCDG`, `SCDF`, `GPCK`, `BPCK`) for clean autocomplete and accurate openFDA matching.
 2. **openFDA Drug Label API (`/drug/label.json`)** — queried in parallel (`Promise.all`) for every selected medication. In addition to the structured labeling sections (`drug_interactions`, `contraindications`, `warnings`, `boxed_warning`, `adverse_reactions`), the backend extracts each drug's **Established Pharmacologic Class** (`openfda.pharm_class_epc`) to power multi-tier interaction detection.
 
-All external requests use Next.js native server caching (`next: { revalidate: 86400 }`) to minimize latency and respect public API rate limits without requiring a database.
+All external requests use Next.js native server caching (`next: { revalidate: 604800 }`, 7 days) to minimize latency and respect public API rate limits without requiring a database.
 
 ---
 
@@ -95,14 +95,16 @@ src/
 └── lib/
     ├── __tests__/
     │   ├── drug-aliases.test.ts   # Unit tests for EN↔PT drug alias map & heuristics
-    │   └── matching.test.ts       # Unit tests for multi-tier matching, dedup & guards
+    │   ├── matching.test.ts       # Unit tests for multi-tier matching, dedup & guards
+    │   └── rate-limit.test.ts     # Unit tests for in-memory per-IP rate limiter
     ├── drug-aliases.ts            # Cross-region EN↔PT alias map and orthography heuristics
     ├── i18n.ts                    # Bilingual EN / PT-BR UI copy dictionary
     ├── interactions.ts            # Multi-tier cross-check engine, dedup & excerpt extraction
-    ├── openfda.ts                 # openFDA client + EPC extraction (revalidate: 86400)
+    ├── openfda.ts                 # openFDA client + EPC extraction (7-day cache, revalidate: 604800)
     ├── pharm-classes.ts           # EPC & Portuguese class normalization and synonym map
-    ├── prescri.ts                 # Prescri ANVISA API client (/busca & /bulas/{slug})
-    ├── rxnorm.ts                  # RxNorm client and IN/MIN filtering
+    ├── prescri.ts                 # Prescri ANVISA API client (/busca & /bulas/{slug}, 7-day cache)
+    ├── rate-limit.ts              # Zero-dependency in-memory per-IP rate limiter for API routes
+    ├── rxnorm.ts                  # RxNorm client and IN/MIN filtering (7-day cache)
     ├── share-url.ts               # Shareable ?region=...&drugs=... URL parsing & serialization
     ├── shared-risks.ts            # Shared additive risk & pathway profiles (EN / PT-BR)
     ├── social-image.tsx           # Shared ImageResponse layout for OG / Twitter previews

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PrescriApiError, searchPrescriDrugs } from "@/lib/prescri";
+import { createRateLimiter, getClientIp } from "@/lib/rate-limit";
 import { searchRxNormDrugs } from "@/lib/rxnorm";
 import type { Region } from "@/lib/types";
 
@@ -7,11 +8,35 @@ const SUCCESS_CACHE_CONTROL =
   "public, s-maxage=86400, stale-while-revalidate=604800";
 const ERROR_CACHE_CONTROL = "no-store";
 
+const drugsRateLimiter = createRateLimiter({
+  limit: 60,
+  windowMs: 60_000,
+});
+
 function parseRegion(raw: string | null): Region {
   return raw?.toLowerCase() === "br" ? "br" : "us";
 }
 
 export async function GET(request: NextRequest) {
+  const rateLimit = drugsRateLimiter.check(getClientIp(request));
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        error: "Too many search requests. Please wait a moment and try again.",
+        code: "RATE_LIMITED",
+        suggestions: [],
+      },
+      {
+        status: 429,
+        headers: {
+          "Cache-Control": ERROR_CACHE_CONTROL,
+          "Retry-After": String(rateLimit.retryAfterSeconds),
+          "X-RateLimit-Remaining": "0",
+        },
+      }
+    );
+  }
+
   const query = (request.nextUrl.searchParams.get("q") ?? "").trim().toLowerCase();
   const region = parseRegion(request.nextUrl.searchParams.get("region"));
   const minLength = region === "br" ? 3 : 2;

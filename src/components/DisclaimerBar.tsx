@@ -1,3 +1,4 @@
+import { translations } from "@/lib/i18n";
 import type { Region } from "@/lib/types";
 
 interface DisclaimerBarProps {
@@ -6,18 +7,19 @@ interface DisclaimerBarProps {
 
 export function DisclaimerBar({ region = "us" }: DisclaimerBarProps) {
   const isBr = region === "br";
+  const t = translations[region].disclaimer;
 
   return (
     <aside
-      aria-label="Educational use disclaimer"
+      aria-label={t.ariaLabel}
       className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/95 backdrop-blur-xs"
     >
       <div className="mx-auto flex max-w-4xl flex-col gap-1 px-4 py-2.5 text-xs leading-relaxed text-muted sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-6">
         <p>
-          <strong className="font-medium text-ink">Educational notice:</strong>{" "}
+          <strong className="font-medium text-ink">{t.noticeLabel}</strong>{" "}
           {isBr ? (
             <>
-              Portfolio tool built on official{" "}
+              {t.brBeforeAnvisa}{" "}
               <a
                 href="https://www.gov.br/anvisa/pt-br"
                 target="_blank"
@@ -26,7 +28,7 @@ export function DisclaimerBar({ region = "us" }: DisclaimerBarProps) {
               >
                 ANVISA
               </a>{" "}
-              bula data (via{" "}
+              {t.brBetweenLinks}{" "}
               <a
                 href="https://remedios.prescri.com.br"
                 target="_blank"
@@ -35,12 +37,11 @@ export function DisclaimerBar({ region = "us" }: DisclaimerBarProps) {
               >
                 Prescri API
               </a>
-              ). Not a substitute for professional medical or pharmaceutical
-              advice.
+              {t.brAfterPrescri}
             </>
           ) : (
             <>
-              Portfolio tool built on public{" "}
+              {t.usBeforeOpenFda}{" "}
               <a
                 href="https://open.fda.gov/apis/drug/label/"
                 target="_blank"
@@ -49,7 +50,7 @@ export function DisclaimerBar({ region = "us" }: DisclaimerBarProps) {
               >
                 openFDA
               </a>{" "}
-              and{" "}
+              {t.usBetweenLinks}{" "}
               <a
                 href="https://lhncbc.nlm.nih.gov/RxNav/APIs/RxNormAPIs.html"
                 target="_blank"
@@ -58,21 +59,20 @@ export function DisclaimerBar({ region = "us" }: DisclaimerBarProps) {
               >
                 RxNorm (NLM/NIH)
               </a>{" "}
-              data. Not a substitute for professional medical or pharmaceutical
-              advice.
+              {t.usAfterRxNorm}
             </>
           )}
         </p>
 
         <p className="shrink-0 whitespace-nowrap">
-          Open-source project ·{" "}
+          {t.openSourcePrefix}{" "}
           <a
             href="https://github.com/ptgz/rxcross"
             target="_blank"
             rel="noopener noreferrer"
             className="text-ink underline decoration-border-strong underline-offset-2 hover:text-accent hover:decoration-accent"
           >
-            View source on GitHub ↗
+            {t.viewSourceLink}
           </a>
         </p>
       </div>

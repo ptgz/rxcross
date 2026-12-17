@@ -1,7 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import type { CheckInteractionsResponse, PairInteractionResult } from "@/lib/types";
+import { translations, type TranslationDictionary } from "@/lib/i18n";
+import type {
+  CheckInteractionsResponse,
+  PairInteractionResult,
+  Region,
+} from "@/lib/types";
 import { HighlightedExcerpt } from "./HighlightedExcerpt";
 
 interface ResultsDossierProps {
@@ -20,10 +25,10 @@ function formatEffectiveDate(raw?: string): string | null {
 
 function PairStatusBadge({
   pair,
-  isBr,
+  t,
 }: {
   pair: PairInteractionResult;
-  isBr: boolean;
+  t: TranslationDictionary["results"];
 }) {
   if (pair.status === "mention_found") {
     if (pair.matchType === "both") {
@@ -31,11 +36,11 @@ function PairStatusBadge({
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1.5 rounded-sm border border-crimson-border bg-crimson-soft px-2.5 py-0.5 text-xs font-medium text-crimson">
             <span className="h-1.5 w-1.5 rounded-full bg-crimson" />
-            Direct mention
+            {t.badges.directMention}
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/70 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
             <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
-            Class-level mention
+            {t.badges.classMention}
           </span>
         </div>
       );
@@ -45,7 +50,7 @@ function PairStatusBadge({
       return (
         <span className="inline-flex items-center gap-1.5 rounded-sm border border-crimson-border bg-crimson-soft px-2.5 py-0.5 text-xs font-medium text-crimson">
           <span className="h-1.5 w-1.5 rounded-full bg-crimson" />
-          Direct mention
+          {t.badges.directMention}
         </span>
       );
     }
@@ -53,7 +58,7 @@ function PairStatusBadge({
     return (
       <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/70 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
         <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
-        Class-level mention
+        {t.badges.classMention}
       </span>
     );
   }
@@ -62,7 +67,7 @@ function PairStatusBadge({
     return (
       <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/45 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
         <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
-        {isBr ? "Incomplete ANVISA data" : "Incomplete openFDA data"}
+        {t.badges.incompleteData}
       </span>
     );
   }
@@ -70,7 +75,7 @@ function PairStatusBadge({
   return (
     <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-paper px-2.5 py-0.5 text-xs font-medium text-muted">
       <span className="h-1.5 w-1.5 rounded-full bg-muted/60" />
-      No mention found
+      {t.badges.noMention}
     </span>
   );
 }
@@ -80,10 +85,9 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
     Record<string, boolean>
   >({});
 
-  const isBr = report.region === "br";
-  const sourceAgency = isBr ? "ANVISA" : "FDA";
-  const sourceCatalog = isBr ? "ANVISA (Prescri API)" : "openFDA";
-  const labelNoun = isBr ? "bula" : "label";
+  const region: Region = report.region === "br" ? "br" : "us";
+  const isBr = region === "br";
+  const t = translations[region].results;
 
   const drugsWithBoxed = report.drugs.filter((d) => d.hasBoxedWarning);
   const missingDrugs = report.drugs.filter((d) => !d.foundInOpenFda);
@@ -97,33 +101,35 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
 
   return (
     <section
-      aria-label="Drug label cross-reference results"
+      aria-label={t.ariaLabel}
       className="mt-10 space-y-8 border-t border-border pt-8"
     >
       {/* 1. Clinical Summary Ledger */}
       <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h2 className="font-serif text-2xl font-medium tracking-tight text-ink">
-            Cross-reference dossier
+            {t.dossierTitle}
           </h2>
           <p className="mt-1 text-sm text-muted">
-            Direct and pharmacological class review across{" "}
-            <span className="text-ink">Drug Interactions</span>,{" "}
-            <span className="text-ink">Contraindications</span>,{" "}
-            <span className="text-ink">Warnings</span>, and{" "}
-            <span className="text-ink">Boxed Warning</span> sections.
+            {t.dossierDescriptionBefore}{" "}
+            <span className="text-ink">{t.sections.drug_interactions}</span>,{" "}
+            <span className="text-ink">{t.sections.contraindications}</span>,{" "}
+            <span className="text-ink">{t.sections.warnings}</span>,{" "}
+            {isBr ? "e" : "and"}{" "}
+            <span className="text-ink">{t.sections.boxed_warning}</span>
+            {isBr ? "." : ` ${t.dossierDescriptionAfter}`}
           </p>
         </div>
 
         <dl className="flex flex-wrap gap-6 tabular-nums">
           <div>
-            <dt className="text-xs text-muted">Pairs analyzed</dt>
+            <dt className="text-xs text-muted">{t.pairsAnalyzed}</dt>
             <dd className="text-lg font-semibold text-ink">
               {report.summary.totalPairs}
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-muted">Mentions found</dt>
+            <dt className="text-xs text-muted">{t.mentionsFound}</dt>
             <dd
               className={`text-lg font-semibold ${
                 report.summary.pairsWithMentions > 0
@@ -135,7 +141,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-muted">Boxed warnings</dt>
+            <dt className="text-xs text-muted">{t.boxedWarnings}</dt>
             <dd
               className={`text-lg font-semibold ${
                 report.summary.drugsWithBoxedWarning > 0
@@ -157,15 +163,14 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
         >
           <p className="font-medium">
             {report.summary.rateLimited
-              ? `${sourceCatalog} rate limit reached`
-              : `Some ${sourceAgency} drug ${labelNoun}s could not be retrieved`}
+              ? t.rateLimitTitle
+              : t.missingLabelsTitle}
           </p>
           <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[13px] text-ink/85">
             {missingDrugs.map((drug) => (
               <li key={drug.normalizedName}>
                 <span className="font-medium">{drug.name}:</span>{" "}
-                {drug.errorMessage ??
-                  `Label not found in the public ${sourceCatalog} catalog.`}
+                {drug.errorMessage ?? t.missingLabelFallback}
               </li>
             ))}
           </ul>
@@ -177,10 +182,10 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
         <div className="space-y-4">
           <div className="flex items-baseline justify-between">
             <h3 className="text-sm font-semibold text-crimson">
-              {sourceAgency} Boxed Warnings
+              {t.boxedWarningsHeading}
             </h3>
             <span className="text-xs text-muted">
-              Highest-level safety notice on official label
+              {t.boxedWarningsSubtitle}
             </span>
           </div>
 
@@ -199,7 +204,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                       </span>
                     </div>
                     <span className="text-xs font-medium text-crimson">
-                      Boxed Warning — {sourceAgency}
+                      {t.boxedWarningCardBadge}
                     </span>
                   </div>
                   {drug.boxedWarningExcerpt && (
@@ -217,7 +222,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
       {/* 4. Pairwise Interaction Analysis */}
       <div className="space-y-5">
         <h3 className="text-sm font-semibold text-ink">
-          Pairwise label analysis
+          {t.pairwiseHeading}
         </h3>
 
         <div className="space-y-5">
@@ -243,12 +248,15 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                   </h4>
                   <p className="mt-0.5 text-xs text-muted tabular-nums">
                     {isBr
-                      ? "ANVISA official bula cross-reference"
-                      : `RxCUI ${pair.drugA.rxcui || "—"} and ${pair.drugB.rxcui || "—"}`}
+                      ? t.pairSubtitleBr
+                      : t.pairSubtitleUs(
+                          pair.drugA.rxcui || "—",
+                          pair.drugB.rxcui || "—"
+                        )}
                   </p>
                 </div>
 
-                <PairStatusBadge pair={pair} isBr={isBr} />
+                <PairStatusBadge pair={pair} t={t} />
               </header>
 
               <div className="px-5 py-4">
@@ -272,16 +280,18 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                                     : "bg-amber-highlight/80 text-amber-ink"
                                 }`}
                               >
-                                {match.matchType === "direct" ? "Direct" : "Class"}
+                                {match.matchType === "direct"
+                                  ? t.badges.directTag
+                                  : t.badges.classTag}
                               </span>
 
                               {match.matchType === "direct" ? (
                                 <span className="font-medium text-ink">
-                                  In{" "}
+                                  {t.directMatchIn}{" "}
                                   <span className="text-accent">
                                     {match.sourceDrugName}
                                   </span>{" "}
-                                  label mentioning{" "}
+                                  {t.directMatchLabelMentioning}{" "}
                                   <span className="text-amber-ink">
                                     {match.targetDrugName}
                                   </span>
@@ -291,25 +301,27 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                                   <span className="text-accent">
                                     {match.sourceDrugName}
                                   </span>{" "}
-                                  label mentions{" "}
+                                  {t.classMatchLabelMentions}{" "}
                                   <span className="text-amber-ink">
                                     {match.primaryMatchedTerm}
                                   </span>{" "}
                                   <span className="font-normal text-muted">
-                                    (class of {match.targetDrugName}
-                                    {match.matchedClass &&
-                                    match.matchedClass.toLowerCase() !==
-                                      match.primaryMatchedTerm.toLowerCase()
-                                      ? `: ${match.matchedClass}`
-                                      : ""}
-                                    )
+                                    {t.classMatchClassOf(
+                                      match.targetDrugName,
+                                      match.matchedClass &&
+                                        match.matchedClass.toLowerCase() !==
+                                          match.primaryMatchedTerm.toLowerCase()
+                                        ? match.matchedClass
+                                        : undefined
+                                    )}
                                   </span>
                                 </span>
                               )}
                             </div>
 
                             <span className="rounded-sm bg-paper px-2 py-0.5 text-muted">
-                              Section: {match.sectionLabel}
+                              {t.sectionPrefix}{" "}
+                              {t.sections[match.section] ?? match.sectionLabel}
                             </span>
                           </div>
 
@@ -339,8 +351,8 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                               className="font-medium text-accent underline decoration-accent/35 underline-offset-2 transition-colors hover:decoration-accent"
                             >
                               {isExpanded
-                                ? "Collapse section"
-                                : "Show full section"}
+                                ? t.collapseSection
+                                : t.showFullSection}
                             </button>
 
                             {isExpanded && match.sourceDailyMedUrl && (
@@ -350,9 +362,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                                 rel="noopener noreferrer"
                                 className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
                               >
-                                {isBr
-                                  ? "View full ANVISA bula on Prescri ↗"
-                                  : "View full FDA label on DailyMed ↗"}
+                                {t.viewOfficialLabel}
                               </a>
                             )}
                           </div>
@@ -362,26 +372,23 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                   </div>
                 ) : pair.status === "incomplete_data" ? (
                   <p className="max-w-[68ch] text-sm leading-relaxed text-muted">
-                    Could not complete cross-checking for this pair because the{" "}
-                    {sourceAgency} {labelNoun} for{" "}
+                    {t.incompletePairBefore}{" "}
                     <span className="font-medium text-ink">
-                      {pair.missingLabels.join(" and ")}
+                      {pair.missingLabels.join(t.joinAnd)}
                     </span>{" "}
-                    is currently unavailable in {sourceCatalog}.
+                    {t.incompletePairAfter}
                   </p>
                 ) : (
                   <p className="max-w-[68ch] text-sm leading-relaxed text-muted">
-                    No direct or pharmacological class-level mention between{" "}
+                    {t.noMentionBefore}{" "}
                     <span className="font-medium text-ink">
                       {pair.drugA.name}
                     </span>{" "}
-                    and{" "}
+                    {t.noMentionBetween}{" "}
                     <span className="font-medium text-ink">
                       {pair.drugB.name}
                     </span>{" "}
-                    was found in the reviewed {sourceCatalog} {labelNoun}{" "}
-                    sections. Absence of a {labelNoun} mention does not
-                    guarantee clinical safety.
+                    {t.noMentionAfter}
                   </p>
                 )}
               </div>
@@ -393,29 +400,29 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
       {/* 5. Official Source Attribution Table */}
       <footer className="border-t border-border pt-6">
         <h3 className="text-xs font-semibold text-muted">
-          Official sources queried for this check
+          {t.sourcesHeading}
         </h3>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-border text-muted">
                 <th className="py-2 pr-4 font-medium">
-                  {isBr ? "Medication (ANVISA)" : "Ingredient (RxNorm)"}
+                  {t.tableHeaders.medication}
                 </th>
                 <th className="py-2 pr-4 font-medium">
-                  {isBr ? "Slug" : "RxCUI"}
+                  {t.tableHeaders.identifier}
                 </th>
                 <th className="py-2 pr-4 font-medium">
-                  {isBr ? "Active ingredient" : "openFDA generic name"}
+                  {t.tableHeaders.genericName}
                 </th>
                 <th className="py-2 pr-4 font-medium">
-                  {isBr ? "Pharmacologic class" : "Pharmacologic class (EPC)"}
+                  {t.tableHeaders.pharmClass}
                 </th>
                 <th className="py-2 pr-4 font-medium">
-                  {isBr ? "Bula updated" : "Label effective date"}
+                  {t.tableHeaders.effectiveDate}
                 </th>
                 <th className="py-2 font-medium">
-                  {isBr ? "Official Bula" : "Official Label"}
+                  {t.tableHeaders.officialLabel}
                 </th>
               </tr>
             </thead>
@@ -428,8 +435,8 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                   </td>
                   <td className="py-2 pr-4">
                     {drug.foundInOpenFda
-                      ? drug.genericNames.slice(0, 2).join(", ") || "Available"
-                      : "Not found"}
+                      ? drug.genericNames.slice(0, 2).join(", ") || t.available
+                      : t.notFound}
                   </td>
                   <td className="py-2 pr-4 text-muted">
                     {drug.pharmClasses.length > 0
@@ -447,7 +454,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                         rel="noopener noreferrer"
                         className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
                       >
-                        {isBr ? "Prescri ↗" : "DailyMed ↗"}
+                        {t.externalSourceLink}
                       </a>
                     ) : (
                       <span className="text-muted">—</span>

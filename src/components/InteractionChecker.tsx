@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { translations } from "@/lib/i18n";
 import type { CheckInteractionsResponse, Region, SelectedDrug } from "@/lib/types";
 import { DrugSearchInput } from "./DrugSearchInput";
 import { ResultsDossier } from "./ResultsDossier";
@@ -71,7 +72,7 @@ const BR_EXAMPLES: ClinicalExample[] = [
   {
     id: "escitalopram-ibuprofeno",
     label: "Escitalopram + Ibuprofeno",
-    note: "ISRS + AINE (class-level)",
+    note: "ISRS + AINE (por classe)",
     drugs: [
       {
         rxcui: "",
@@ -100,6 +101,7 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const isBr = region === "br";
+  const t = translations[region].checker;
   const examples = isBr ? BR_EXAMPLES : US_EXAMPLES;
 
   function handleAddDrug(drug: SelectedDrug) {
@@ -131,9 +133,7 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
 
   async function runCheck(drugsToCheck: SelectedDrug[]) {
     if (drugsToCheck.length < 2) {
-      setErrorMessage(
-        "Add at least 2 medications to check for interactions."
-      );
+      setErrorMessage(t.minDrugsError);
       return;
     }
 
@@ -153,21 +153,14 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
 
       if (!response.ok) {
         setReport(null);
-        setErrorMessage(
-          data.error ??
-            (isBr
-              ? "Unable to complete the check against ANVISA bulas."
-              : "Unable to complete the check against openFDA labels.")
-        );
+        setErrorMessage(data.error ?? t.apiErrorFallback);
         return;
       }
 
       setReport(data);
     } catch {
       setReport(null);
-      setErrorMessage(
-        "Network error while reaching the interaction check service. Please try again."
-      );
+      setErrorMessage(t.networkError);
     } finally {
       setIsChecking(false);
     }
@@ -195,7 +188,7 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
         <div className="mt-5">
           <div className="flex items-center justify-between text-xs text-muted">
             <span>
-              Selected medications{" "}
+              {t.selectedMedications}{" "}
               <span className="tabular-nums text-ink">
                 ({selectedDrugs.length}/{MAX_DRUGS})
               </span>
@@ -206,16 +199,13 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
                 onClick={handleClear}
                 className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
               >
-                Clear list
+                {t.clearList}
               </button>
             )}
           </div>
 
           {selectedDrugs.length === 0 ? (
-            <p className="mt-2.5 text-sm text-muted">
-              No medications added yet. Search above or try a one-click clinical
-              example below.
-            </p>
+            <p className="mt-2.5 text-sm text-muted">{t.emptyList}</p>
           ) : (
             <ul className="mt-2.5 flex flex-wrap gap-2">
               {selectedDrugs.map((drug) => (
@@ -234,7 +224,7 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
                   <button
                     type="button"
                     onClick={() => handleRemoveDrug(drug.normalizedName)}
-                    aria-label={`Remove ${drug.name}`}
+                    aria-label={t.removeDrugAriaLabel(drug.name)}
                     className="ml-0.5 rounded-xs p-0.5 text-muted transition-colors hover:bg-border/60 hover:text-ink"
                   >
                     <svg
@@ -260,7 +250,7 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
         {/* Action Row + Quick Examples */}
         <div className="mt-6 flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-muted">Try example:</span>
+            <span className="text-xs text-muted">{t.tryExample}</span>
             {examples.map((example) => (
               <button
                 key={example.id}
@@ -284,10 +274,10 @@ export function InteractionChecker({ region }: InteractionCheckerProps) {
             {isChecking ? (
               <>
                 <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                {isBr ? "Checking bulas..." : "Checking labels..."}
+                {t.checkingButton}
               </>
             ) : (
-              "Check interactions"
+              t.checkButton
             )}
           </button>
         </div>

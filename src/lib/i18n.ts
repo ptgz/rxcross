@@ -1,0 +1,360 @@
+import type { LabelSectionKey, Region } from "./types";
+
+export interface TranslationDictionary {
+  lang: "en" | "pt-BR";
+  header: {
+    subtitle: string;
+    githubAriaLabel: string;
+  };
+  regionToggle: {
+    ariaLabel: string;
+    usTitle: string;
+    brTitle: string;
+  };
+  hero: {
+    title: string;
+    subtitle: string;
+  };
+  search: {
+    label: string;
+    placeholder: string;
+    limitPlaceholder: (max: number) => string;
+    minCharsHint: (min: number) => string;
+    searching: string;
+    addedBadge: string;
+    apiErrorFallback: string;
+    networkError: string;
+    emptyPrefix: string;
+    emptySuffix: string;
+    emptyExamples: [string, string];
+  };
+  checker: {
+    selectedMedications: string;
+    clearList: string;
+    emptyList: string;
+    removeDrugAriaLabel: (name: string) => string;
+    tryExample: string;
+    checkButton: string;
+    checkingButton: string;
+    minDrugsError: string;
+    apiErrorFallback: string;
+    networkError: string;
+  };
+  results: {
+    ariaLabel: string;
+    dossierTitle: string;
+    dossierDescriptionBefore: string;
+    dossierDescriptionAfter: string;
+    pairsAnalyzed: string;
+    mentionsFound: string;
+    boxedWarnings: string;
+    rateLimitTitle: string;
+    missingLabelsTitle: string;
+    missingLabelFallback: string;
+    boxedWarningsHeading: string;
+    boxedWarningsSubtitle: string;
+    boxedWarningCardBadge: string;
+    pairwiseHeading: string;
+    pairSubtitleBr: string;
+    pairSubtitleUs: (rxcuiA: string, rxcuiB: string) => string;
+    badges: {
+      directMention: string;
+      classMention: string;
+      incompleteData: string;
+      noMention: string;
+      directTag: string;
+      classTag: string;
+    };
+    directMatchIn: string;
+    directMatchLabelMentioning: string;
+    classMatchLabelMentions: string;
+    classMatchClassOf: (targetDrugName: string, matchedClass?: string) => string;
+    sectionPrefix: string;
+    sections: Record<LabelSectionKey, string>;
+    showFullSection: string;
+    collapseSection: string;
+    viewOfficialLabel: string;
+    incompletePairBefore: string;
+    incompletePairAfter: string;
+    joinAnd: string;
+    noMentionBefore: string;
+    noMentionBetween: string;
+    noMentionAfter: string;
+    sourcesHeading: string;
+    tableHeaders: {
+      medication: string;
+      identifier: string;
+      genericName: string;
+      pharmClass: string;
+      effectiveDate: string;
+      officialLabel: string;
+    };
+    available: string;
+    notFound: string;
+    externalSourceLink: string;
+  };
+  disclaimer: {
+    ariaLabel: string;
+    noticeLabel: string;
+    usBeforeOpenFda: string;
+    usBetweenLinks: string;
+    usAfterRxNorm: string;
+    brBeforeAnvisa: string;
+    brBetweenLinks: string;
+    brAfterPrescri: string;
+    openSourcePrefix: string;
+    viewSourceLink: string;
+  };
+}
+
+export const translations: Record<Region, TranslationDictionary> = {
+  us: {
+    lang: "en",
+    header: {
+      subtitle: "Official FDA drug label cross-reference",
+      githubAriaLabel: "View source on GitHub",
+    },
+    regionToggle: {
+      ariaLabel: "Drug labeling region",
+      usTitle: "Switch to United States FDA labels (RxNorm & openFDA)",
+      brTitle: "Switch to Brazilian ANVISA bulas (via Prescri API)",
+    },
+    hero: {
+      title: "Drug interaction checker powered by official FDA labels",
+      subtitle:
+        "Add two or more active ingredients to cross-check mentions across official FDA drug interactions, warnings, contraindications, and boxed warnings.",
+    },
+    search: {
+      label: "Add medication (active ingredient)",
+      placeholder: "e.g., Warfarin, Ibuprofen, Simvastatin, Clarithromycin...",
+      limitPlaceholder: (max) => `Limit of ${max} medications reached`,
+      minCharsHint: (min) => `Type at least ${min} characters to search`,
+      searching: "Searching",
+      addedBadge: "Added",
+      apiErrorFallback: "Unable to query RxNorm right now.",
+      networkError: "Connection error while fetching RxNorm suggestions.",
+      emptyPrefix: "No active ingredients found in RxNorm for",
+      emptySuffix: "Check the generic spelling (e.g.,",
+      emptyExamples: ["Acetaminophen", "Metformin"],
+    },
+    checker: {
+      selectedMedications: "Selected medications",
+      clearList: "Clear list",
+      emptyList:
+        "No medications added yet. Search above or try a one-click clinical example below.",
+      removeDrugAriaLabel: (name) => `Remove ${name}`,
+      tryExample: "Try example:",
+      checkButton: "Check interactions",
+      checkingButton: "Checking labels...",
+      minDrugsError: "Add at least 2 medications to check for interactions.",
+      apiErrorFallback: "Unable to complete the check against openFDA labels.",
+      networkError:
+        "Network error while reaching the interaction check service. Please try again.",
+    },
+    results: {
+      ariaLabel: "Drug label cross-reference results",
+      dossierTitle: "Cross-reference dossier",
+      dossierDescriptionBefore: "Direct and pharmacological class review across",
+      dossierDescriptionAfter: "sections.",
+      pairsAnalyzed: "Pairs analyzed",
+      mentionsFound: "Mentions found",
+      boxedWarnings: "Boxed warnings",
+      rateLimitTitle: "openFDA rate limit reached",
+      missingLabelsTitle: "Some FDA drug labels could not be retrieved",
+      missingLabelFallback: "Label not found in the public openFDA catalog.",
+      boxedWarningsHeading: "FDA Boxed Warnings",
+      boxedWarningsSubtitle: "Highest-level safety notice on official label",
+      boxedWarningCardBadge: "Boxed Warning — FDA",
+      pairwiseHeading: "Pairwise label analysis",
+      pairSubtitleBr: "ANVISA official bula cross-reference",
+      pairSubtitleUs: (rxcuiA, rxcuiB) =>
+        `RxCUI ${rxcuiA || "—"} and ${rxcuiB || "—"}`,
+      badges: {
+        directMention: "Direct mention",
+        classMention: "Class-level mention",
+        incompleteData: "Incomplete openFDA data",
+        noMention: "No interaction mentioned",
+        directTag: "Direct",
+        classTag: "Class",
+      },
+      directMatchIn: "In",
+      directMatchLabelMentioning: "label mentioning",
+      classMatchLabelMentions: "label mentions",
+      classMatchClassOf: (targetDrugName, matchedClass) =>
+        `(class of ${targetDrugName}${matchedClass ? `: ${matchedClass}` : ""})`,
+      sectionPrefix: "Section:",
+      sections: {
+        drug_interactions: "Drug Interactions",
+        contraindications: "Contraindications",
+        warnings: "Warnings & Precautions",
+        boxed_warning: "Boxed Warning",
+      },
+      showFullSection: "Show full section",
+      collapseSection: "Collapse section",
+      viewOfficialLabel: "View full FDA label on DailyMed ↗",
+      incompletePairBefore:
+        "Could not complete cross-checking for this pair because the FDA label for",
+      incompletePairAfter: "is currently unavailable in openFDA.",
+      joinAnd: " and ",
+      noMentionBefore:
+        "No direct or pharmacological class-level mention between",
+      noMentionBetween: "and",
+      noMentionAfter:
+        "was found in the reviewed openFDA label sections. Absence of a label mention does not guarantee clinical safety.",
+      sourcesHeading: "Official sources queried for this check",
+      tableHeaders: {
+        medication: "Ingredient (RxNorm)",
+        identifier: "RxCUI",
+        genericName: "openFDA generic name",
+        pharmClass: "Pharmacologic class (EPC)",
+        effectiveDate: "Label effective date",
+        officialLabel: "Official Label",
+      },
+      available: "Available",
+      notFound: "Not found",
+      externalSourceLink: "DailyMed ↗",
+    },
+    disclaimer: {
+      ariaLabel: "Educational use disclaimer",
+      noticeLabel: "Educational notice:",
+      usBeforeOpenFda: "Portfolio tool built on public",
+      usBetweenLinks: "and",
+      usAfterRxNorm:
+        "data. Not a substitute for professional medical or pharmaceutical advice.",
+      brBeforeAnvisa: "Portfolio tool built on official",
+      brBetweenLinks: "bula data (via",
+      brAfterPrescri:
+        "). Not a substitute for professional medical or pharmaceutical advice.",
+      openSourcePrefix: "Open-source project ·",
+      viewSourceLink: "View source on GitHub ↗",
+    },
+  },
+  br: {
+    lang: "pt-BR",
+    header: {
+      subtitle: "Referência cruzada de bulas oficiais ANVISA",
+      githubAriaLabel: "Ver código no GitHub",
+    },
+    regionToggle: {
+      ariaLabel: "Região das bulas",
+      usTitle: "Alternar para bulas da FDA dos EUA (RxNorm & openFDA)",
+      brTitle: "Alternar para bulas da ANVISA (via Prescri API)",
+    },
+    hero: {
+      title:
+        "Verificador de interações medicamentosas com bulas oficiais da ANVISA",
+      subtitle:
+        "Adicione dois ou mais medicamentos ou princípios ativos brasileiros para cruzar menções em interações medicamentosas, advertências e contraindicações das bulas oficiais da ANVISA.",
+    },
+    search: {
+      label: "Adicionar medicamento (princípio ativo ou nome ANVISA)",
+      placeholder: "ex.: Dipirona, Ibuprofeno, Escitalopram, Varfarina...",
+      limitPlaceholder: (max) => `Limite de ${max} medicamentos atingido`,
+      minCharsHint: (min) => `Digite pelo menos ${min} caracteres para buscar`,
+      searching: "Buscando",
+      addedBadge: "Adicionado",
+      apiErrorFallback:
+        "Não foi possível consultar a ANVISA (Prescri API) no momento.",
+      networkError: "Erro de conexão ao buscar sugestões na ANVISA.",
+      emptyPrefix: "Nenhum medicamento encontrado na ANVISA (Prescri API) para",
+      emptySuffix: "Tente o nome genérico em português (ex.:",
+      emptyExamples: ["Dipirona", "Ibuprofeno"],
+    },
+    checker: {
+      selectedMedications: "Medicamentos selecionados",
+      clearList: "Limpar lista",
+      emptyList:
+        "Nenhum medicamento adicionado ainda. Busque acima ou teste um exemplo clínico abaixo.",
+      removeDrugAriaLabel: (name) => `Remover ${name}`,
+      tryExample: "Testar exemplo:",
+      checkButton: "Verificar interações",
+      checkingButton: "Verificando bulas...",
+      minDrugsError:
+        "Adicione pelo menos 2 medicamentos para verificar interações.",
+      apiErrorFallback:
+        "Não foi possível concluir a verificação nas bulas da ANVISA.",
+      networkError:
+        "Erro de rede ao acessar o serviço de verificação. Tente novamente.",
+    },
+    results: {
+      ariaLabel: "Resultados da referência cruzada de bulas",
+      dossierTitle: "Dossiê de referência cruzada",
+      dossierDescriptionBefore:
+        "Análise direta e por classe farmacológica nas seções de",
+      dossierDescriptionAfter: ".",
+      pairsAnalyzed: "Pares analisados",
+      mentionsFound: "Menções encontradas",
+      boxedWarnings: "Alertas em destaque",
+      rateLimitTitle: "Limite de requisições da ANVISA (Prescri API) atingido",
+      missingLabelsTitle: "Algumas bulas da ANVISA não puderam ser obtidas",
+      missingLabelFallback:
+        "Bula não encontrada no catálogo público da ANVISA (Prescri API).",
+      boxedWarningsHeading: "Alertas em Destaque — ANVISA",
+      boxedWarningsSubtitle:
+        "Aviso de segurança de nível mais alto na bula oficial",
+      boxedWarningCardBadge: "Alerta em Destaque — ANVISA",
+      pairwiseHeading: "Análise par a par das bulas",
+      pairSubtitleBr: "Referência cruzada em bula oficial ANVISA",
+      pairSubtitleUs: (rxcuiA, rxcuiB) =>
+        `RxCUI ${rxcuiA || "—"} e ${rxcuiB || "—"}`,
+      badges: {
+        directMention: "Menção direta",
+        classMention: "Menção por classe",
+        incompleteData: "Dados incompletos da ANVISA",
+        noMention: "Nenhuma interação mencionada",
+        directTag: "Direta",
+        classTag: "Classe",
+      },
+      directMatchIn: "Na bula de",
+      directMatchLabelMentioning: "menção a",
+      classMatchLabelMentions: "menciona",
+      classMatchClassOf: (targetDrugName, matchedClass) =>
+        `(classe de ${targetDrugName}${matchedClass ? `: ${matchedClass}` : ""})`,
+      sectionPrefix: "Seção:",
+      sections: {
+        drug_interactions: "Interações Medicamentosas",
+        contraindications: "Contraindicações",
+        warnings: "Advertências e Precauções",
+        boxed_warning: "Alerta em Destaque",
+      },
+      showFullSection: "Mostrar seção completa",
+      collapseSection: "Ocultar seção",
+      viewOfficialLabel: "Ver bula oficial ↗",
+      incompletePairBefore:
+        "Não foi possível concluir a verificação cruzada deste par porque a bula da ANVISA para",
+      incompletePairAfter: "não está disponível no momento na Prescri API.",
+      joinAnd: " e ",
+      noMentionBefore:
+        "Nenhuma menção direta ou por classe farmacológica entre",
+      noMentionBetween: "e",
+      noMentionAfter:
+        "foi encontrada nas seções revisadas das bulas da ANVISA (Prescri API). A ausência de menção na bula não garante segurança clínica.",
+      sourcesHeading: "Fontes oficiais consultadas nesta verificação",
+      tableHeaders: {
+        medication: "Medicamento (ANVISA)",
+        identifier: "Slug",
+        genericName: "Princípio ativo",
+        pharmClass: "Classe farmacológica",
+        effectiveDate: "Atualização da bula",
+        officialLabel: "Bula oficial",
+      },
+      available: "Disponível",
+      notFound: "Não encontrado",
+      externalSourceLink: "Prescri ↗",
+    },
+    disclaimer: {
+      ariaLabel: "Aviso de uso educacional",
+      noticeLabel: "Aviso educacional:",
+      usBeforeOpenFda: "Ferramenta de portfólio baseada em dados públicos da",
+      usBetweenLinks: "e",
+      usAfterRxNorm:
+        ". Não substitui orientação médica ou farmacêutica profissional.",
+      brBeforeAnvisa: "Ferramenta de portfólio baseada em dados oficiais da",
+      brBetweenLinks: "em bula (via",
+      brAfterPrescri:
+        "). Não substitui orientação médica ou farmacêutica profissional.",
+      openSourcePrefix: "Projeto open-source ·",
+      viewSourceLink: "Ver código no GitHub ↗",
+    },
+  },
+};

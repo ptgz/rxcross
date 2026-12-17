@@ -1,7 +1,8 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import Image from "next/image";
+import { translations } from "@/lib/i18n";
 import type { Region } from "@/lib/types";
 import { DisclaimerBar } from "./DisclaimerBar";
 import { InteractionChecker } from "./InteractionChecker";
@@ -34,6 +35,12 @@ export function RxCrossWorkspace() {
     getServerRegionSnapshot
   );
 
+  const t = translations[region];
+
+  useEffect(() => {
+    document.documentElement.lang = t.lang;
+  }, [t.lang]);
+
   function handleRegionChange(nextRegion: Region) {
     const url = new URL(window.location.href);
     if (nextRegion === "us") {
@@ -44,8 +51,6 @@ export function RxCrossWorkspace() {
     window.history.replaceState(null, "", url.toString());
     window.dispatchEvent(new Event(REGION_CHANGE_EVENT));
   }
-
-  const isBr = region === "br";
 
   return (
     <div className="min-h-screen pb-24">
@@ -66,9 +71,7 @@ export function RxCrossWorkspace() {
               </span>
             </div>
             <span className="hidden text-xs text-muted md:inline">
-              {isBr
-                ? "Official ANVISA bula cross-reference"
-                : "Official FDA drug label cross-reference"}
+              {t.header.subtitle}
             </span>
           </div>
 
@@ -79,7 +82,7 @@ export function RxCrossWorkspace() {
               href="https://github.com/ptgz/rxcross"
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="View source on GitHub"
+              aria-label={t.header.githubAriaLabel}
               className="inline-flex items-center gap-1.5 rounded-sm px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-paper hover:text-ink"
             >
               <svg
@@ -99,14 +102,10 @@ export function RxCrossWorkspace() {
       <main className="mx-auto max-w-4xl px-4 pt-10 sm:px-6 sm:pt-12">
         <div className="mb-8 max-w-[64ch]">
           <h1 className="font-serif text-3xl font-medium tracking-tight text-ink sm:text-[38px] sm:leading-[1.15]">
-            {isBr
-              ? "Drug interaction checker powered by official ANVISA bulas"
-              : "Drug interaction checker powered by official FDA labels"}
+            {t.hero.title}
           </h1>
           <p className="mt-3 text-[15px] leading-relaxed text-muted">
-            {isBr
-              ? "Add two or more Brazilian medications or active ingredients to cross-check mentions across official ANVISA drug interactions, warnings, and contraindications."
-              : "Add two or more active ingredients to cross-check mentions across official FDA drug interactions, warnings, contraindications, and boxed warnings."}
+            {t.hero.subtitle}
           </p>
         </div>
 

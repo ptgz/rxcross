@@ -1,5 +1,6 @@
 "use client";
 
+import { translations } from "@/lib/i18n";
 import type { Region } from "@/lib/types";
 
 interface RegionToggleProps {
@@ -7,35 +8,36 @@ interface RegionToggleProps {
   onChange: (region: Region) => void;
 }
 
-const OPTIONS: Array<{ value: Region; label: string; title: string }> = [
+const OPTIONS: Array<{ value: Region; label: string }> = [
   {
     value: "us",
     label: "US (FDA)",
-    title: "Switch to United States FDA labels (RxNorm & openFDA)",
   },
   {
     value: "br",
     label: "BR (ANVISA)",
-    title: "Switch to Brazilian ANVISA bulas (via Prescri API)",
   },
 ];
 
 export function RegionToggle({ region, onChange }: RegionToggleProps) {
+  const t = translations[region].regionToggle;
+
   return (
     <div
       role="radiogroup"
-      aria-label="Drug labeling region"
+      aria-label={t.ariaLabel}
       className="inline-flex items-center rounded-md border border-border bg-paper p-0.5 text-xs"
     >
       {OPTIONS.map((option) => {
         const isActive = region === option.value;
+        const title = option.value === "us" ? t.usTitle : t.brTitle;
         return (
           <button
             key={option.value}
             type="button"
             role="radio"
             aria-checked={isActive}
-            title={option.title}
+            title={title}
             onClick={() => {
               if (!isActive) onChange(option.value);
             }}

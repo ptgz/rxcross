@@ -1,0 +1,150 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fetchOpenFdaLabel } from "@/lib/openfda";
+import type { SelectedDrug } from "@/lib/types";
+
+const warfarinDrug: SelectedDrug = {
+  rxcui: "11289",
+  name: "Warfarin",
+  normalizedName: "warfarin",
+};
+
+const warfarinSodiumDrug: SelectedDrug = {
+  rxcui: "855288",
+  name: "Warfarin Sodium",
+  normalizedName: "warfarin sodium",
+};
+
+describe("openFDA client (fetchOpenFdaLabel)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("extracts sections, EPC classes, and DailyMed URL on normal label lookup", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              set_id: "abc-123-setid",
+              effective_time: "20250201",
+              openfda: {
+                generic_name: ["WARFARIN SODIUM"],
+                brand_name: ["COUMADIN"],
+                pharm_class_epc: ["Vitamin K Antagonist [EPC]"],
+                manufacturer_name: ["Bristol-Myers Squibb"],
+              },
+              drug_interactions: ["  Avoid   concomitant NSAIDs. "],
+              warnings: ["Bleeding risk."],
+              warnings_and_cautions: ["Monitor INR closely."],
+              contraindications: ["Active bleeding."],
+              boxed_warning: ["WARNING: BLEEDING RISK"],
+              adverse_reactions: ["Hemorrhage"],
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinDrug);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(record.found).toBe(true);
+    expect(record.setId).toBe("abc-123-setid");
+    expect(record.dailyMedUrl).toBe(
+      "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=abc-123-setid"
+    );
+    expect(record.genericNames).toEqual(["WARFARIN SODIUM"]);
+    expect(record.brandNames).toEqual(["COUMADIN"]);
+    expect(record.pharmClasses).toEqual(["Vitamin K Antagonist"]);
+    expect(record.manufacturer).toBe("Bristol-Myers Squibb");
+    expect(record.hasBoxedWarning).toBe(true);
+    expect(record.boxedWarningText).toBe("WARNING: BLEEDING RISK");
+    expect(record.sections.drug_interactions).toEqual(["Avoid concomitant NSAIDs."]);
+    expect(record.sections.warnings).toEqual(["Bleeding risk.", "Monitor INR closely."]);
+    expect(record.sections.contraindications).toEqual(["Active bleeding."]);
+    expect(record.sections.adverse_reactions).toEqual(["Hemorrhage"]);
+  });
+
+  it("falls back to salt-stripped generic name when exact salt query returns 404", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "salt-fallback-id",
+                openfda: {
+                  generic_name: ["WARFARIN"],
+                },
+                drug_interactions: ["Concomitant aspirin increases bleeding risk."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinSodiumDrug);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const firstSearch = new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get("search");
+    const secondSearch = new URL(String(fetchMock.mock.calls[1]?.[0])).searchParams.get("search");
+    expect(firstSearch).toBe('openfda.generic_name:"warfarin sodium"');
+    expect(secondSearch).toBe('openfda.generic_name:"warfarin"');
+    expect(record.found).toBe(true);
+    expect(record.setId).toBe("salt-fallback-id");
+  });
+
+  it("returns NOT_FOUND when all fallback attempts return 404", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(new Response(null, { status: 404 })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinDrug);
+
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("NOT_FOUND");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("returns RATE_LIMITED immediately on HTTP 429", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinDrug);
+
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("RATE_LIMITED");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns UPSTREAM_ERROR on 5xx responses", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(new Response(null, { status: 503 })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinDrug);
+
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("UPSTREAM_ERROR");
+  });
+
+  it("returns UPSTREAM_ERROR on fetch timeout or abort", async () => {
+    const timeoutErr = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    const fetchMock = vi.fn().mockRejectedValue(timeoutErr);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinDrug);
+
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("UPSTREAM_ERROR");
+  });
+});

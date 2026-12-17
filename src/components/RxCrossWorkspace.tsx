@@ -2,9 +2,10 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
+import { resolveDrugsForRegion } from "@/lib/drug-aliases";
 import { translations } from "@/lib/i18n";
 import { parseRegionParam, replaceShareUrl } from "@/lib/share-url";
-import type { Region } from "@/lib/types";
+import type { Region, SelectedDrug } from "@/lib/types";
 import { DisclaimerBar } from "./DisclaimerBar";
 import {
   InteractionChecker,
@@ -35,6 +36,8 @@ function getServerRegionSnapshot(): Region {
 export function RxCrossWorkspace() {
   const [pendingHandoff, setPendingHandoff] =
     useState<RegionFallbackHandoff | null>(null);
+  const [activeDrugs, setActiveDrugs] = useState<SelectedDrug[]>([]);
+  const [isSwitchingRegion, setIsSwitchingRegion] = useState(false);
   const region = useSyncExternalStore(
     subscribeRegion,
     getClientRegionSnapshot,
@@ -47,10 +50,30 @@ export function RxCrossWorkspace() {
     document.documentElement.lang = t.lang;
   }, [t.lang]);
 
-  function handleRegionChange(nextRegion: Region) {
-    setPendingHandoff(null);
-    replaceShareUrl(nextRegion, []);
-    window.dispatchEvent(new Event(REGION_CHANGE_EVENT));
+  async function handleRegionChange(nextRegion: Region) {
+    if (nextRegion === region || isSwitchingRegion) return;
+
+    if (activeDrugs.length === 0) {
+      setPendingHandoff(null);
+      replaceShareUrl(nextRegion, []);
+      window.dispatchEvent(new Event(REGION_CHANGE_EVENT));
+      return;
+    }
+
+    setIsSwitchingRegion(true);
+    try {
+      const { drugs, unmatchedTerms } = await resolveDrugsForRegion(
+        activeDrugs,
+        nextRegion
+      );
+      handleRegionFallback({
+        targetRegion: nextRegion,
+        drugs,
+        unmatchedTerms,
+      });
+    } finally {
+      setIsSwitchingRegion(false);
+    }
   }
 
   function handleRegionFallback(handoff: RegionFallbackHandoff) {
@@ -83,7 +106,11 @@ export function RxCrossWorkspace() {
           </div>
 
           <div className="flex items-center gap-3">
-            <RegionToggle region={region} onChange={handleRegionChange} />
+            <RegionToggle
+              region={region}
+              onChange={(nextRegion) => void handleRegionChange(nextRegion)}
+              disabled={isSwitchingRegion}
+            />
 
             <a
               href="https://github.com/ptgz/rxcross"
@@ -116,12 +143,14 @@ export function RxCrossWorkspace() {
           </p>
         </div>
 
-        {/* Keyed by region so switching US <-> BR cleanly clears chips, search state, and results */}
+        {/* Keyed by region so switching US <-> BR cleanly resets or hands off translated drugs */}
         <InteractionChecker
           key={region}
           region={region}
           initialHandoff={pendingHandoff}
           onRegionFallback={handleRegionFallback}
+          onSelectedDrugsChange={setActiveDrugs}
+          isExternalSwitchingRegion={isSwitchingRegion}
         />
       </main>
 

@@ -6,6 +6,7 @@ import type { Region } from "@/lib/types";
 interface RegionToggleProps {
   region: Region;
   onChange: (region: Region) => void;
+  disabled?: boolean;
 }
 
 const OPTIONS: Array<{ value: Region; label: string }> = [
@@ -19,7 +20,11 @@ const OPTIONS: Array<{ value: Region; label: string }> = [
   },
 ];
 
-export function RegionToggle({ region, onChange }: RegionToggleProps) {
+export function RegionToggle({
+  region,
+  onChange,
+  disabled = false,
+}: RegionToggleProps) {
   const t = translations[region].regionToggle;
 
   return (
@@ -37,11 +42,12 @@ export function RegionToggle({ region, onChange }: RegionToggleProps) {
             type="button"
             role="radio"
             aria-checked={isActive}
+            disabled={disabled}
             title={title}
             onClick={() => {
-              if (!isActive) onChange(option.value);
+              if (!isActive && !disabled) onChange(option.value);
             }}
-            className={`inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
               isActive
                 ? "bg-surface font-medium text-ink shadow-[0_1px_2px_rgba(20,34,32,0.08)]"
                 : "text-muted hover:text-ink"

@@ -1,4 +1,5 @@
-import type { Region } from "./types";
+import { MAX_SHARE_DRUGS, pickBestDrugSuggestion } from "./share-url";
+import type { DrugSuggestion, Region, SelectedDrug } from "./types";
 
 interface AliasEntry {
   us: string;
@@ -199,4 +200,105 @@ export function translateDrugName(name: string, targetRegion: Region): string {
   if (heuristic && heuristic !== folded) return heuristic;
 
   return trimmed;
+}
+
+export interface RegionDrugResolutionResult {
+  drugs: SelectedDrug[];
+  unmatchedTerms: string[];
+  firstApiError: string | null;
+}
+
+/**
+ * Translates and resolves a list of selected drugs into the target region via `/api/drugs`,
+ * deduplicating matches up to `MAX_SHARE_DRUGS` and tracking any unmatched terms.
+ */
+export async function resolveDrugsForRegion(
+  sourceDrugs: SelectedDrug[],
+  targetRegion: Region
+): Promise<RegionDrugResolutionResult> {
+  const lookups = await Promise.all(
+    sourceDrugs.map(async (drug) => {
+      const candidates = getDrugSearchCandidates(
+        drug.normalizedName || drug.name,
+        targetRegion
+      );
+      let apiError: string | null = null;
+
+      for (const candidate of candidates) {
+        try {
+          const res = await fetch(
+            `/api/drugs?q=${encodeURIComponent(candidate)}&region=${targetRegion}`
+          );
+          const data = (await res.json()) as {
+            suggestions?: DrugSuggestion[];
+            error?: string;
+          };
+          if (!res.ok) {
+            if (!apiError && data.error) {
+              apiError = data.error;
+            }
+            continue;
+          }
+          const best = pickBestDrugSuggestion(
+            candidate,
+            data.suggestions ?? []
+          );
+          if (best) {
+            return {
+              term: drug.name,
+              drug: {
+                rxcui: best.rxcui,
+                slug: best.slug,
+                name: best.name,
+                normalizedName: best.normalizedName,
+              } as SelectedDrug,
+              apiError: null,
+            };
+          }
+        } catch {
+          // Try next candidate
+        }
+      }
+
+      return {
+        term: drug.name,
+        drug: null as SelectedDrug | null,
+        apiError,
+      };
+    })
+  );
+
+  const resolved: SelectedDrug[] = [];
+  const unmatchedTerms: string[] = [];
+  let firstApiError: string | null = null;
+
+  for (const item of lookups) {
+    if (item.apiError && !firstApiError) {
+      firstApiError = item.apiError;
+    }
+    if (!item.drug) {
+      unmatchedTerms.push(item.term);
+      continue;
+    }
+    const isDuplicate = resolved.some(
+      (existing) =>
+        existing.normalizedName.toLowerCase() ===
+          item.drug!.normalizedName.toLowerCase() ||
+        (existing.rxcui &&
+          item.drug!.rxcui &&
+          existing.rxcui === item.drug!.rxcui) ||
+        (existing.slug &&
+          item.drug!.slug &&
+          existing.slug === item.drug!.slug)
+    );
+    if (!isDuplicate && resolved.length < MAX_SHARE_DRUGS) {
+      resolved.push(item.drug);
+    }
+  }
+
+  return {
+    drugs: resolved,
+    unmatchedTerms,
+    firstApiError,
+  };
 }

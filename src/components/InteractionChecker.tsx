@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { getDrugSearchCandidates } from "@/lib/drug-aliases";
+import { resolveDrugsForRegion } from "@/lib/drug-aliases";
 import { translations } from "@/lib/i18n";
 import {
   MAX_SHARE_DRUGS,
@@ -112,12 +112,16 @@ interface InteractionCheckerProps {
   region: Region;
   initialHandoff?: RegionFallbackHandoff | null;
   onRegionFallback?: (handoff: RegionFallbackHandoff) => void;
+  onSelectedDrugsChange?: (drugs: SelectedDrug[]) => void;
+  isExternalSwitchingRegion?: boolean;
 }
 
 export function InteractionChecker({
   region,
   initialHandoff,
   onRegionFallback,
+  onSelectedDrugsChange,
+  isExternalSwitchingRegion = false,
 }: InteractionCheckerProps) {
   const [handoff] = useState<RegionFallbackHandoff | null>(() =>
     initialHandoff?.targetRegion === region ? initialHandoff : null
@@ -141,6 +145,10 @@ export function InteractionChecker({
   const isBr = region === "br";
   const t = translations[region].checker;
   const examples = isBr ? BR_EXAMPLES : US_EXAMPLES;
+
+  useEffect(() => {
+    onSelectedDrugsChange?.(selectedDrugs);
+  }, [selectedDrugs, onSelectedDrugsChange]);
 
   function handleAddDrug(drug: SelectedDrug) {
     setSelectedDrugs((prev) => {
@@ -357,87 +365,10 @@ export function InteractionChecker({
     setErrorMessage(null);
 
     try {
-      const lookups = await Promise.all(
-        sourceDrugs.map(async (drug) => {
-          const candidates = getDrugSearchCandidates(
-            drug.normalizedName || drug.name,
-            targetRegion
-          );
-          let apiError: string | null = null;
+      const { drugs, unmatchedTerms, firstApiError } =
+        await resolveDrugsForRegion(sourceDrugs, targetRegion);
 
-          for (const candidate of candidates) {
-            try {
-              const res = await fetch(
-                `/api/drugs?q=${encodeURIComponent(candidate)}&region=${targetRegion}`
-              );
-              const data = (await res.json()) as {
-                suggestions?: DrugSuggestion[];
-                error?: string;
-              };
-              if (!res.ok) {
-                if (!apiError && data.error) {
-                  apiError = data.error;
-                }
-                continue;
-              }
-              const best = pickBestDrugSuggestion(
-                candidate,
-                data.suggestions ?? []
-              );
-              if (best) {
-                return {
-                  term: drug.name,
-                  drug: {
-                    rxcui: best.rxcui,
-                    slug: best.slug,
-                    name: best.name,
-                    normalizedName: best.normalizedName,
-                  } as SelectedDrug,
-                  apiError: null,
-                };
-              }
-            } catch {
-              // Try next candidate
-            }
-          }
-
-          return {
-            term: drug.name,
-            drug: null as SelectedDrug | null,
-            apiError,
-          };
-        })
-      );
-
-      const resolved: SelectedDrug[] = [];
-      const unmatched: string[] = [];
-      let firstApiError: string | null = null;
-
-      for (const item of lookups) {
-        if (item.apiError && !firstApiError) {
-          firstApiError = item.apiError;
-        }
-        if (!item.drug) {
-          unmatched.push(item.term);
-          continue;
-        }
-        const isDuplicate = resolved.some(
-          (existing) =>
-            existing.normalizedName.toLowerCase() ===
-              item.drug!.normalizedName.toLowerCase() ||
-            (existing.rxcui &&
-              item.drug!.rxcui &&
-              existing.rxcui === item.drug!.rxcui) ||
-            (existing.slug &&
-              item.drug!.slug &&
-              existing.slug === item.drug!.slug)
-        );
-        if (!isDuplicate && resolved.length < MAX_DRUGS) {
-          resolved.push(item.drug);
-        }
-      }
-
-      if (resolved.length === 0 && firstApiError) {
+      if (drugs.length === 0 && firstApiError) {
         setErrorMessage(firstApiError);
         setIsSwitchingRegion(false);
         return;
@@ -445,8 +376,8 @@ export function InteractionChecker({
 
       onRegionFallback({
         targetRegion,
-        drugs: resolved,
-        unmatchedTerms: unmatched,
+        drugs,
+        unmatchedTerms,
       });
     } catch {
       setErrorMessage(t.networkError);
@@ -460,7 +391,8 @@ export function InteractionChecker({
     void runCheck(exampleDrugs);
   }
 
-  const isBusy = isChecking || isHydratingFromUrl || isSwitchingRegion;
+  const switchingRegion = isSwitchingRegion || isExternalSwitchingRegion;
+  const isBusy = isChecking || isHydratingFromUrl || switchingRegion;
   const canCheck = selectedDrugs.length >= 2 && !isBusy;
 
   return (
@@ -604,7 +536,7 @@ export function InteractionChecker({
           key={`${region}-${report.checkedAt}`}
           report={report}
           onRegionFallback={onRegionFallback ? handleRegionFallback : undefined}
-          isSwitchingRegion={isSwitchingRegion}
+          isSwitchingRegion={switchingRegion}
         />
       )}
     </div>

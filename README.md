@@ -78,7 +78,10 @@ When a selected medication has no official label in the active region (for examp
 src/
 ├── app/
 │   ├── api/
-│   │   ├── drugs/route.ts         # GET /api/drugs?q=...&region=us|br (RxNorm / Prescri ANVISA)
+│   │   ├── drugs/
+│   │   │   ├── __tests__/
+│   │   │   │   └── route.test.ts  # Unit tests for GET /api/drugs validation, caching & rate limit
+│   │   │   └── route.ts           # GET /api/drugs?q=...&region=us|br (RxNorm / Prescri ANVISA)
 │   │   └── check/
 │   │       ├── __tests__/
 │   │       │   └── route.test.ts  # Unit tests for POST /api/check input validation
@@ -101,8 +104,10 @@ src/
     ├── __tests__/
     │   ├── drug-aliases.test.ts   # Unit tests for EN↔PT drug alias map & heuristics
     │   ├── matching.test.ts       # Unit tests for multi-tier matching, dedup & guards
+    │   ├── openfda.test.ts        # Unit tests for openFDA client, salt fallback & error states
     │   ├── prescri.test.ts        # Unit tests for Prescri ANVISA client & bula parsing
-    │   └── rate-limit.test.ts     # Unit tests for in-memory per-IP rate limiter
+    │   ├── rate-limit.test.ts     # Unit tests for in-memory per-IP rate limiter
+    │   └── rxnorm.test.ts         # Unit tests for RxNorm IN/MIN filtering & fan-out cap
     ├── drug-aliases.ts            # Cross-region EN↔PT alias map and orthography heuristics
     ├── i18n.ts                    # Bilingual EN / PT-BR UI copy dictionary
     ├── interactions.ts            # Multi-tier cross-check engine, dedup & excerpt extraction
@@ -114,6 +119,7 @@ src/
     ├── share-url.ts               # Shareable ?region=...&drugs=... URL parsing & serialization
     ├── shared-risks.ts            # Shared additive risk & pathway profiles (EN / PT-BR)
     ├── social-image.tsx           # Shared ImageResponse layout for OG / Twitter previews
+    ├── text-matching.ts           # Shared diacritic folding, regex escaping & excerpt windowing
     └── types.ts                   # Shared TypeScript interfaces
 ```
 

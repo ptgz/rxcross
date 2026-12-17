@@ -3,6 +3,8 @@ import type { DrugSuggestion } from "./types";
 const RXNORM_BASE_URL = "https://rxnav.nlm.nih.gov/REST";
 const CACHE_TTL_SECONDS = 86400 * 7;
 const FETCH_TIMEOUT_MS = 8000;
+const MAX_PROPERTIES_LOOKUPS = 8;
+const SUFFICIENT_PRIMARY_HITS = 6;
 
 /**
  * Only accept pure active ingredients (IN) and multi-ingredient combinations (MIN).
@@ -214,24 +216,27 @@ export async function searchRxNormDrugs(query: string): Promise<DrugSuggestion[]
   }
 
   // 2. Resolve unique RxCUIs from /REST/approximateTerm.json and keep ONLY tty IN / MIN
-  const uniqueCandidateRxcuis: string[] = [];
-  const seenRxcuis = new Set<string>();
+  // Skip follow-up /properties.json fan-out when primary /drugs.json already returns strong IN/MIN hits.
+  if (collected.length < SUFFICIENT_PRIMARY_HITS) {
+    const uniqueCandidateRxcuis: string[] = [];
+    const seenRxcuis = new Set<string>();
 
-  for (const cand of approxData?.approximateGroup?.candidate ?? []) {
-    if (!cand.rxcui || seenRxcuis.has(cand.rxcui)) continue;
-    seenRxcuis.add(cand.rxcui);
-    uniqueCandidateRxcuis.push(cand.rxcui);
-    if (uniqueCandidateRxcuis.length >= 15) break;
-  }
+    for (const cand of approxData?.approximateGroup?.candidate ?? []) {
+      if (!cand.rxcui || seenRxcuis.has(cand.rxcui)) continue;
+      seenRxcuis.add(cand.rxcui);
+      uniqueCandidateRxcuis.push(cand.rxcui);
+      if (uniqueCandidateRxcuis.length >= MAX_PROPERTIES_LOOKUPS) break;
+    }
 
-  if (uniqueCandidateRxcuis.length > 0) {
-    const resolvedList = await Promise.all(
-      uniqueCandidateRxcuis.map((rxcui) => resolveRxcuiProperties(rxcui))
-    );
+    if (uniqueCandidateRxcuis.length > 0) {
+      const resolvedList = await Promise.all(
+        uniqueCandidateRxcuis.map((rxcui) => resolveRxcuiProperties(rxcui))
+      );
 
-    for (const props of resolvedList) {
-      if (!props) continue;
-      addIfAllowed(props.rxcui, props.name, props.tty);
+      for (const props of resolvedList) {
+        if (!props) continue;
+        addIfAllowed(props.rxcui, props.name, props.tty);
+      }
     }
   }
 

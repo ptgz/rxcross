@@ -1,4 +1,7 @@
+import { foldDiacritics } from "./text-matching";
 import type { Region } from "./types";
+
+export { foldDiacritics };
 
 export interface PharmClassTermGroup {
   className: string;
@@ -16,10 +19,6 @@ interface SynonymRule {
   ptDrugRoots?: string[];
   /** Display label in Portuguese when inferred */
   ptClassName: string;
-}
-
-export function foldDiacritics(value: string): string {
-  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
 const PHARM_CLASS_SYNONYMS: SynonymRule[] = [

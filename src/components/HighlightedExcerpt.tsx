@@ -1,29 +1,12 @@
+import {
+  buildFoldedIndex,
+  escapeRegex,
+  foldDiacritics,
+} from "@/lib/text-matching";
+
 interface HighlightedExcerptProps {
   text: string;
   terms: string[];
-}
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function foldDiacritics(value: string): string {
-  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-}
-
-function buildFoldedIndex(text: string): { folded: string; indexMap: number[] } {
-  let folded = "";
-  const indexMap: number[] = [];
-
-  for (let i = 0; i < text.length; i++) {
-    const base = text[i].normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    for (let k = 0; k < base.length; k++) {
-      folded += base[k];
-      indexMap.push(i);
-    }
-  }
-
-  return { folded, indexMap };
 }
 
 export function HighlightedExcerpt({ text, terms }: HighlightedExcerptProps) {

@@ -1,10 +1,16 @@
-import { foldDiacritics, getClassSearchTermGroups } from "./pharm-classes";
+import { getClassSearchTermGroups } from "./pharm-classes";
 import { stripSaltSuffix } from "./rxnorm";
 import {
   getSharedRiskLabel,
   getSharedRiskPatterns,
   SHARED_RISK_PROFILES,
 } from "./shared-risks";
+import {
+  buildFoldedIndex,
+  escapeRegex,
+  extractSentenceSnappedExcerpt,
+  foldDiacritics,
+} from "./text-matching";
 import type {
   CheckInteractionsResponse,
   DrugLabelRecord,
@@ -382,10 +388,6 @@ const PT_SALT_SUFFIXES = new Set([
   "trometamol",
 ]);
 
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function stripPortugueseSalt(value: string): string {
   let folded = foldDiacritics(value).toLowerCase().trim();
   for (const prefix of PT_SALT_PREFIXES) {
@@ -409,25 +411,6 @@ function capSectionText(text: string, maxChars = MAX_FULL_SECTION_CHARS): string
     return `${trimmed.slice(0, cutoff + 1)} …`;
   }
   return `${trimmed.slice(0, maxChars).trim()}…`;
-}
-
-/**
- * Builds a diacritic-folded lowercase copy of `text` along with a character index map
- * back to `text`, enabling accent-insensitive matching while preserving original text in excerpts.
- */
-function buildFoldedIndex(text: string): { folded: string; indexMap: number[] } {
-  let folded = "";
-  const indexMap: number[] = [];
-
-  for (let i = 0; i < text.length; i++) {
-    const base = text[i].normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    for (let k = 0; k < base.length; k++) {
-      folded += base[k];
-      indexMap.push(i);
-    }
-  }
-
-  return { folded, indexMap };
 }
 
 /**
@@ -541,47 +524,13 @@ function extractExcerptsFromText(
       continue;
     }
 
-    const windowBefore = 170;
-    const windowAfter = 260;
-
-    let start = Math.max(0, m.index - windowBefore);
-    let end = Math.min(text.length, m.end + windowAfter);
-
-    // Snap start forward to sentence/word boundary
-    if (start > 0) {
-      const sentenceStart = text.lastIndexOf(". ", m.index);
-      if (
-        sentenceStart !== -1 &&
-        sentenceStart >= start - 40 &&
-        sentenceStart < m.index - 10
-      ) {
-        start = sentenceStart + 2;
-      } else {
-        const nextSpace = text.indexOf(" ", start);
-        if (nextSpace !== -1 && nextSpace < m.index) {
-          start = nextSpace + 1;
-        }
-      }
-    }
-
-    // Snap end to sentence or word boundary
-    if (end < text.length) {
-      const sentenceEnd = text.indexOf(". ", m.end);
-      if (sentenceEnd !== -1 && sentenceEnd <= end + 60) {
-        end = sentenceEnd + 1;
-      } else {
-        const prevSpace = text.lastIndexOf(" ", end);
-        if (prevSpace > m.end) {
-          end = prevSpace;
-        }
-      }
-    }
+    const { start, end, snippet } = extractSentenceSnappedExcerpt(
+      text,
+      m.index,
+      m.end
+    );
 
     usedRanges.push([start, end]);
-
-    const prefix = start > 0 ? "…" : "";
-    const suffix = end < text.length ? "…" : "";
-    const snippet = `${prefix}${text.slice(start, end).trim()}${suffix}`;
 
     const snippetFolded = buildFoldedIndex(snippet);
     const snippetTerms = new Set<string>();
@@ -739,43 +688,11 @@ function findDrugRiskEvidence(
     const origEnd = indexMap[match.index + match[0].length - 1] + 1;
     const primaryMatchedTerm = combinedText.slice(origStart, origEnd);
 
-    const windowBefore = 170;
-    const windowAfter = 260;
-
-    let start = Math.max(0, origStart - windowBefore);
-    let end = Math.min(combinedText.length, origEnd + windowAfter);
-
-    if (start > 0) {
-      const sentenceStart = combinedText.lastIndexOf(". ", origStart);
-      if (
-        sentenceStart !== -1 &&
-        sentenceStart >= start - 40 &&
-        sentenceStart < origStart - 10
-      ) {
-        start = sentenceStart + 2;
-      } else {
-        const nextSpace = combinedText.indexOf(" ", start);
-        if (nextSpace !== -1 && nextSpace < origStart) {
-          start = nextSpace + 1;
-        }
-      }
-    }
-
-    if (end < combinedText.length) {
-      const sentenceEnd = combinedText.indexOf(". ", origEnd);
-      if (sentenceEnd !== -1 && sentenceEnd <= end + 60) {
-        end = sentenceEnd + 1;
-      } else {
-        const prevSpace = combinedText.lastIndexOf(" ", end);
-        if (prevSpace > origEnd) {
-          end = prevSpace;
-        }
-      }
-    }
-
-    const prefix = start > 0 ? "…" : "";
-    const suffix = end < combinedText.length ? "…" : "";
-    const snippet = `${prefix}${combinedText.slice(start, end).trim()}${suffix}`;
+    const { snippet } = extractSentenceSnappedExcerpt(
+      combinedText,
+      origStart,
+      origEnd
+    );
 
     const snippetFolded = buildFoldedIndex(snippet);
     const snippetTerms = new Set<string>();

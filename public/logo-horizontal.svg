@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 40" width="180" height="40" fill="none">
-  <rect x="2" y="2" width="36" height="36" rx="9" fill="#114B44" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 40" width="144" height="40" fill="none">
+  <rect x="2" y="2" width="36" height="36" rx="9" fill="#114B44" stroke="#FFFFFF" stroke-width="2" />
   <rect x="8" y="16.5" width="24" height="7" rx="3.5" fill="#F4F7F6" transform="rotate(-45 20 20)" />
   <rect x="8" y="16.5" width="24" height="7" rx="3.5" fill="#A7D3C9" transform="rotate(45 20 20)" />
   <rect x="16.5" y="16.5" width="7" height="7" fill="#E9A942" transform="rotate(45 20 20)" />
-  <text x="48" y="27" font-family="Georgia, 'Times New Roman', serif" font-size="22" font-weight="700" letter-spacing="-0.02em" fill="#114B44">Rx<tspan fill="#1F2937">Cross</tspan></text>
+  <text x="48" y="27.5" font-family="Georgia, 'Times New Roman', serif" font-size="22" font-weight="700" letter-spacing="-0.02em" fill="#114B44" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round" paint-order="stroke fill">Rx<tspan fill="#1F2937">Cross</tspan></text>
 </svg>

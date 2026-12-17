@@ -12,9 +12,9 @@ export function DisclaimerBar({ region = "us" }: DisclaimerBarProps) {
   return (
     <aside
       aria-label={t.ariaLabel}
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/95 backdrop-blur-xs"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/95 backdrop-blur-xs print:static print:mt-3 print:break-inside-avoid print:bg-white print:backdrop-blur-none"
     >
-      <div className="mx-auto flex max-w-4xl flex-col gap-1 px-4 py-2.5 text-xs leading-relaxed text-muted sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-6">
+      <div className="mx-auto flex max-w-4xl flex-col gap-1 px-4 py-2.5 text-xs leading-relaxed text-muted sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-6 print:max-w-none print:px-0 print:py-2 print:text-[10px]">
         <p>
           <strong className="font-medium text-ink">{t.noticeLabel}</strong>{" "}
           {isBr ? (

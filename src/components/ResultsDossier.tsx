@@ -47,25 +47,25 @@ function PairStatusBadge({
     return (
       <div className="flex flex-wrap items-center gap-1.5">
         {hasDirect && (
-          <span className="inline-flex items-center gap-1.5 rounded-sm border border-crimson-border bg-crimson-soft px-2.5 py-0.5 text-xs font-medium text-crimson">
+          <span className="print-color-exact inline-flex items-center gap-1.5 rounded-sm border border-crimson-border bg-crimson-soft px-2.5 py-0.5 text-xs font-medium text-crimson">
             <span className="h-1.5 w-1.5 rounded-full bg-crimson" />
             {t.badges.directMention}
           </span>
         )}
         {hasClass && (
-          <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/70 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
+          <span className="print-color-exact inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/70 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
             <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
             {t.badges.classMention}
           </span>
         )}
         {hasSharedRisk && (
-          <span className="inline-flex items-center gap-1.5 rounded-sm border border-orange-300/90 bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-900">
+          <span className="print-color-exact inline-flex items-center gap-1.5 rounded-sm border border-orange-300/90 bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-900">
             <span className="h-1.5 w-1.5 rounded-full bg-orange-600" />
             {t.badges.sharedRisk}
           </span>
         )}
         {hasCrossSensitivity && (
-          <span className="inline-flex items-center gap-1.5 rounded-sm border border-slate-300/90 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+          <span className="print-color-exact inline-flex items-center gap-1.5 rounded-sm border border-slate-300/90 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
             <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
             {t.badges.crossSensitivity}
           </span>
@@ -109,6 +109,21 @@ export function ResultsDossier({
   const isBr = region === "br";
   const oppositeRegion: Region = isBr ? "us" : "br";
   const t = translations[region].results;
+  const locale = translations[region].lang;
+
+  const generatedAtLabel = (() => {
+    const parsed = report.checkedAt ? new Date(report.checkedAt) : new Date();
+    const date = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+    return new Intl.DateTimeFormat(locale, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(date);
+  })();
+
+  const shareUrl =
+    typeof window !== "undefined"
+      ? buildShareUrl(region, report.drugs, window.location.href)
+      : "";
 
   const drugsWithBoxed = report.drugs.filter((d) => d.hasBoxedWarning);
   const missingDrugs = report.drugs.filter((d) => !d.foundInOpenFda);
@@ -183,10 +198,10 @@ export function ResultsDossier({
       return (
         <div
           key={matchKey}
-          className={idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}
+          className={`print-card ${idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}`}
         >
           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded-xs border border-orange-300/90 bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium text-orange-900">
+            <span className="print-color-exact rounded-xs border border-orange-300/90 bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium text-orange-900">
               {t.badges.sharedRiskTag}
             </span>
             {match.riskCategory && (
@@ -201,7 +216,7 @@ export function ResultsDossier({
             {t.sharedRiskNote}
           </p>
 
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-3 md:grid-cols-2 print:grid-cols-2">
             {evidenceList.map(({ side, item }) => {
               const sideKey = `${matchKey}-${side}`;
               const sideExpanded = Boolean(expandedSections[sideKey]);
@@ -209,7 +224,7 @@ export function ResultsDossier({
               return (
                 <div
                   key={sideKey}
-                  className="rounded-sm border border-orange-200/90 bg-paper/50 p-3.5"
+                  className="print-card rounded-sm border border-orange-200/90 bg-paper/50 p-3.5 print:bg-white"
                 >
                   <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="font-semibold text-accent">
@@ -221,7 +236,7 @@ export function ResultsDossier({
                   </div>
 
                   {sideExpanded ? (
-                    <div className="max-h-64 overflow-y-auto rounded-sm border border-border bg-surface px-3 py-2.5">
+                    <div className="max-h-64 overflow-y-auto rounded-sm border border-border bg-surface px-3 py-2.5 print:max-h-none print:overflow-visible">
                       <p className="font-serif text-[14.5px] leading-[1.65] text-ink/90">
                         <HighlightedExcerpt
                           text={item.fullSectionText}
@@ -238,7 +253,7 @@ export function ResultsDossier({
                     </blockquote>
                   )}
 
-                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs print:hidden">
                     <button
                       type="button"
                       aria-expanded={sideExpanded}
@@ -270,12 +285,12 @@ export function ResultsDossier({
     return (
       <div
         key={matchKey}
-        className={idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}
+        className={`print-card ${idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}`}
       >
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <span
-              className={`rounded-xs px-1.5 py-0.5 text-[11px] font-medium ${
+              className={`print-color-exact rounded-xs px-1.5 py-0.5 text-[11px] font-medium ${
                 match.matchType === "direct"
                   ? "bg-crimson-soft text-crimson"
                   : match.matchType === "class"
@@ -344,7 +359,7 @@ export function ResultsDossier({
         )}
 
         {isExpanded ? (
-          <div className="max-h-72 overflow-y-auto rounded-sm border border-border bg-paper/60 px-4 py-3">
+          <div className="max-h-72 overflow-y-auto rounded-sm border border-border bg-paper/60 px-4 py-3 print:max-h-none print:overflow-visible print:bg-white">
             <p className="max-w-[68ch] font-serif text-[15px] leading-[1.68] text-ink/90">
               <HighlightedExcerpt
                 text={match.fullSectionText}
@@ -372,7 +387,7 @@ export function ResultsDossier({
             type="button"
             aria-expanded={isExpanded}
             onClick={() => toggleSection(matchKey)}
-            className="font-medium text-accent underline decoration-accent/35 underline-offset-2 transition-colors hover:decoration-accent"
+            className="font-medium text-accent underline decoration-accent/35 underline-offset-2 transition-colors hover:decoration-accent print:hidden"
           >
             {isExpanded ? t.collapseSection : t.showFullSection}
           </button>
@@ -388,7 +403,7 @@ export function ResultsDossier({
               href={match.sourceDailyMedUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
+              className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink print:hidden"
             >
               {t.viewOfficialLabel}
             </a>
@@ -401,12 +416,32 @@ export function ResultsDossier({
   return (
     <section
       aria-label={t.ariaLabel}
-      className="mt-10 space-y-8 border-t border-border pt-8"
+      className="mt-10 space-y-8 border-t border-border pt-8 print:mt-3 print:space-y-4 print:border-t-0 print:pt-0"
     >
+      {/* Print-only clinical handout metadata header */}
+      <div className="hidden border-b border-border pb-2.5 print:block">
+        <div className="flex items-baseline justify-between gap-4">
+          <div className="flex items-baseline gap-2">
+            <span className="font-serif text-lg font-semibold tracking-tight text-ink">
+              RxCross
+            </span>
+            <span className="print-color-exact rounded-xs border border-border-strong bg-paper px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-ink">
+              {isBr ? "BR (ANVISA)" : "US (FDA)"}
+            </span>
+          </div>
+          <p className="text-[11px] text-muted">
+            {t.printSubtitle} {generatedAtLabel}
+          </p>
+        </div>
+        {shareUrl && (
+          <p className="mt-1 break-all text-[10px] text-muted">{shareUrl}</p>
+        )}
+      </div>
+
       {/* 1. Clinical Summary Ledger */}
-      <div className="flex flex-col gap-6 border-b border-border pb-6 lg:flex-row lg:items-end lg:justify-between">
+      <div className="flex flex-col gap-6 border-b border-border pb-6 lg:flex-row lg:items-end lg:justify-between print:flex-row print:items-end print:justify-between print:pb-3">
         <div className="min-w-0 max-w-xl">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="font-serif text-2xl font-medium tracking-tight text-ink">
               {t.dossierTitle}
             </h2>
@@ -414,7 +449,7 @@ export function ResultsDossier({
               type="button"
               onClick={() => void handleCopyLink()}
               aria-live="polite"
-              className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors print:hidden ${
                 copiedLink
                   ? "border-accent/40 bg-accent-soft text-accent"
                   : "border-border bg-paper text-muted hover:border-border-strong hover:text-ink"
@@ -452,6 +487,27 @@ export function ResultsDossier({
                 </svg>
               )}
               <span>{copiedLink ? t.linkCopied : t.copyLink}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-paper px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:border-border-strong hover:text-ink print:hidden"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 16 16"
+                fill="none"
+                className="h-3.5 w-3.5"
+              >
+                <path
+                  d="M4.5 5.5V2.75h7V5.5M4.5 11.5H3a1.25 1.25 0 0 1-1.25-1.25v-3.5A1.25 1.25 0 0 1 3 5.5h10a1.25 1.25 0 0 1 1.25 1.25v3.5A1.25 1.25 0 0 1 13 11.5h-1.5M4.5 9.25h7v4h-7v-4Z"
+                  stroke="currentColor"
+                  strokeWidth="1.35"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>{t.exportPdf}</span>
             </button>
           </div>
           <p className="mt-1 text-sm text-muted">
@@ -525,7 +581,7 @@ export function ResultsDossier({
             ))}
           </ul>
           {onRegionFallback && (
-            <div className="mt-3">
+            <div className="mt-3 print:hidden">
               <button
                 type="button"
                 disabled={isSwitchingRegion}
@@ -549,7 +605,7 @@ export function ResultsDossier({
       {/* 3. Authentic FDA-inspired Boxed Warning Callouts */}
       {drugsWithBoxed.length > 0 && (
         <div className="space-y-4">
-          <div className="flex items-baseline justify-between">
+          <div className="print-keep-with-next flex items-baseline justify-between">
             <h3 className="text-sm font-semibold text-crimson">
               {t.boxedWarningsHeading}
             </h3>
@@ -562,17 +618,17 @@ export function ResultsDossier({
             {drugsWithBoxed.map((drug) => (
               <div
                 key={`boxed-${drug.normalizedName}`}
-                className="border-2 border-ink bg-crimson-soft p-1"
+                className="print-card print-color-exact border-2 border-ink bg-crimson-soft p-1"
               >
                 <div className="border border-crimson/40 bg-surface px-5 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-crimson-border pb-2.5">
                     <div className="flex items-center gap-2">
-                      <span className="inline-block h-2.5 w-2.5 bg-crimson" />
+                      <span className="print-color-exact inline-block h-2.5 w-2.5 bg-crimson" />
                       <span className="font-serif text-lg font-semibold text-ink">
                         {drug.name}
                       </span>
                     </div>
-                    <span className="text-xs font-medium text-crimson">
+                    <span className="print-color-exact text-xs font-medium text-crimson">
                       {t.boxedWarningCardBadge}
                     </span>
                   </div>
@@ -590,7 +646,7 @@ export function ResultsDossier({
 
       {/* 4. Pairwise Interaction Analysis */}
       <div className="space-y-5">
-        <h3 className="text-sm font-semibold text-ink">
+        <h3 className="print-keep-with-next text-sm font-semibold text-ink">
           {t.pairwiseHeading}
         </h3>
 
@@ -599,6 +655,8 @@ export function ResultsDossier({
             <article
               key={pair.pairId}
               className={`rounded-md border bg-surface ${
+                pair.matches.length === 0 ? "print-card" : ""
+              } ${
                 pair.matchType === "direct" || pair.matchType === "both"
                   ? "border-crimson-border"
                   : pair.matchType === "class"
@@ -610,7 +668,7 @@ export function ResultsDossier({
                         : "border-border"
               }`}
             >
-              <header className="flex flex-col gap-2 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <header className="print-keep-with-next flex flex-col gap-2 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between print:flex-row print:items-center print:justify-between">
                 <div>
                   <h4 className="font-serif text-xl font-medium text-ink">
                     {pair.drugA.name}{" "}
@@ -669,7 +727,7 @@ export function ResultsDossier({
                               onClick={() =>
                                 toggleSharedRisks(sharedRiskToggleKey)
                               }
-                              className="inline-flex items-center gap-2 rounded-sm border border-orange-200/90 bg-orange-50/60 px-2.5 py-1 text-xs font-medium text-orange-900 transition-colors hover:border-orange-300 hover:bg-orange-50"
+                              className="inline-flex items-center gap-2 rounded-sm border border-orange-200/90 bg-orange-50/60 px-2.5 py-1 text-xs font-medium text-orange-900 transition-colors hover:border-orange-300 hover:bg-orange-50 print:hidden"
                             >
                               <svg
                                 aria-hidden="true"
@@ -694,17 +752,27 @@ export function ResultsDossier({
                               </span>
                             </button>
 
-                            {areSharedRisksOpen && (
-                              <div className="mt-4 divide-y divide-border/80">
-                                {collapsedSharedRisks.map((match, idx) =>
-                                  renderMatchItem(
-                                    `${pair.pairId}-shared`,
-                                    match,
-                                    idx
-                                  )
-                                )}
-                              </div>
-                            )}
+                            <p className="print-keep-with-next hidden text-xs font-semibold text-orange-900 print:block">
+                              {t.additionalSharedRisks(
+                                collapsedSharedRisks.length
+                              )}
+                            </p>
+
+                            <div
+                              className={`mt-4 divide-y divide-border/80 print:mt-3 ${
+                                areSharedRisksOpen
+                                  ? "block"
+                                  : "hidden print:block"
+                              }`}
+                            >
+                              {collapsedSharedRisks.map((match, idx) =>
+                                renderMatchItem(
+                                  `${pair.pairId}-shared`,
+                                  match,
+                                  idx
+                                )
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -738,55 +806,57 @@ export function ResultsDossier({
       </div>
 
       {/* 5. Official Source Attribution Table */}
-      <footer className="border-t border-border pt-6">
-        <h3 className="text-xs font-semibold text-muted">
+      <footer className="border-t border-border pt-6 print:pt-3">
+        <h3 className="print-keep-with-next text-xs font-semibold text-muted">
           {t.sourcesHeading}
         </h3>
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
+        <div className="mt-3 overflow-x-auto print:overflow-visible">
+          <table className="print-sources-table w-full border-collapse text-left text-xs print:text-[10px]">
             <thead>
               <tr className="border-b border-border text-muted">
-                <th className="py-2 pr-4 font-medium">
+                <th className="py-2 pr-4 font-medium print:py-1.5 print:pr-2">
                   {t.tableHeaders.medication}
                 </th>
-                <th className="py-2 pr-4 font-medium">
+                <th className="py-2 pr-4 font-medium print:py-1.5 print:pr-2">
                   {t.tableHeaders.identifier}
                 </th>
-                <th className="py-2 pr-4 font-medium">
+                <th className="py-2 pr-4 font-medium print:py-1.5 print:pr-2">
                   {t.tableHeaders.genericName}
                 </th>
-                <th className="py-2 pr-4 font-medium">
+                <th className="py-2 pr-4 font-medium print:py-1.5 print:pr-2">
                   {t.tableHeaders.pharmClass}
                 </th>
-                <th className="py-2 pr-4 font-medium">
+                <th className="py-2 pr-4 font-medium print:py-1.5 print:pr-2">
                   {t.tableHeaders.effectiveDate}
                 </th>
-                <th className="py-2 font-medium">
+                <th className="py-2 font-medium print:py-1.5">
                   {t.tableHeaders.officialLabel}
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60 text-ink/90">
               {report.drugs.map((drug) => (
-                <tr key={`meta-${drug.normalizedName}`}>
-                  <td className="py-2 pr-4 font-medium">{drug.name}</td>
-                  <td className="py-2 pr-4 tabular-nums text-muted">
+                <tr key={`meta-${drug.normalizedName}`} className="print-row">
+                  <td className="py-2 pr-4 font-medium print:py-1.5 print:pr-2">
+                    {drug.name}
+                  </td>
+                  <td className="py-2 pr-4 tabular-nums text-muted print:py-1.5 print:pr-2">
                     {isBr ? drug.slug || "—" : drug.rxcui || "—"}
                   </td>
-                  <td className="py-2 pr-4">
+                  <td className="py-2 pr-4 print:py-1.5 print:pr-2">
                     {drug.foundInOpenFda
                       ? drug.genericNames.slice(0, 2).join(", ") || t.available
                       : t.notFound}
                   </td>
-                  <td className="py-2 pr-4 text-muted">
+                  <td className="py-2 pr-4 text-muted print:py-1.5 print:pr-2">
                     {drug.pharmClasses.length > 0
                       ? drug.pharmClasses.join(", ")
                       : "—"}
                   </td>
-                  <td className="py-2 pr-4 tabular-nums text-muted">
+                  <td className="py-2 pr-4 tabular-nums text-muted print:py-1.5 print:pr-2">
                     {formatEffectiveDate(drug.effectiveTime) ?? "—"}
                   </td>
-                  <td className="py-2 whitespace-nowrap">
+                  <td className="py-2 whitespace-nowrap print:py-1.5 print:whitespace-normal">
                     {drug.dailyMedUrl ? (
                       <a
                         href={drug.dailyMedUrl}

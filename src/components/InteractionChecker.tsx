@@ -466,16 +466,18 @@ export function InteractionChecker({
   return (
     <div>
       {/* Primary Query Panel */}
-      <div className="rounded-md border border-border bg-surface p-5 sm:p-6">
-        <DrugSearchInput
-          region={region}
-          selectedDrugs={selectedDrugs}
-          maxDrugs={MAX_DRUGS}
-          onSelect={handleAddDrug}
-        />
+      <div className="rounded-md border border-border bg-surface p-5 sm:p-6 print:rounded-none print:border-0 print:bg-transparent print:p-0">
+        <div className="print:hidden">
+          <DrugSearchInput
+            region={region}
+            selectedDrugs={selectedDrugs}
+            maxDrugs={MAX_DRUGS}
+            onSelect={handleAddDrug}
+          />
+        </div>
 
         {/* Selected Drugs Strip */}
-        <div className="mt-5">
+        <div className="mt-5 print:mt-0">
           <div className="flex items-center justify-between text-xs text-muted">
             <span>
               {t.selectedMedications}{" "}
@@ -487,7 +489,7 @@ export function InteractionChecker({
               <button
                 type="button"
                 onClick={handleClear}
-                className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
+                className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink print:hidden"
               >
                 {t.clearList}
               </button>
@@ -502,11 +504,11 @@ export function InteractionChecker({
           ) : selectedDrugs.length === 0 ? (
             <p className="mt-2.5 text-sm text-muted">{t.emptyList}</p>
           ) : (
-            <ul className="mt-2.5 flex flex-wrap gap-2">
+            <ul className="mt-2.5 flex flex-wrap gap-2 print:mt-1.5 print:gap-1.5">
               {selectedDrugs.map((drug) => (
                 <li
                   key={drug.normalizedName}
-                  className="inline-flex items-center gap-2 rounded-sm border border-border-strong bg-paper px-3 py-1.5 text-sm text-ink"
+                  className="inline-flex items-center gap-2 rounded-sm border border-border-strong bg-paper px-3 py-1.5 text-sm text-ink print:px-2 print:py-0.5 print:text-xs"
                 >
                   <span className="font-medium">{drug.name}</span>
                   {drug.rxcui ? (
@@ -520,7 +522,7 @@ export function InteractionChecker({
                     type="button"
                     onClick={() => handleRemoveDrug(drug.normalizedName)}
                     aria-label={t.removeDrugAriaLabel(drug.name)}
-                    className="ml-0.5 rounded-xs p-0.5 text-muted transition-colors hover:bg-border/60 hover:text-ink"
+                    className="ml-0.5 rounded-xs p-0.5 text-muted transition-colors hover:bg-border/60 hover:text-ink print:hidden"
                   >
                     <svg
                       aria-hidden="true"
@@ -543,7 +545,7 @@ export function InteractionChecker({
         </div>
 
         {/* Action Row + Quick Examples */}
-        <div className="mt-6 flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mt-6 flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between print:hidden">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted">{t.tryExample}</span>
             {examples.map((example) => (

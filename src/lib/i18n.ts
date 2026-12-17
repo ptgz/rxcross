@@ -48,6 +48,8 @@ export interface TranslationDictionary {
     dossierTitle: string;
     copyLink: string;
     linkCopied: string;
+    exportPdf: string;
+    printSubtitle: string;
     dossierDescriptionBefore: string;
     dossierDescriptionAfter: string;
     pairsAnalyzed: string;
@@ -179,6 +181,8 @@ export const translations: Record<Region, TranslationDictionary> = {
       dossierTitle: "Cross-reference dossier",
       copyLink: "Copy link",
       linkCopied: "Link copied",
+      exportPdf: "Export PDF",
+      printSubtitle: "Generated via RxCross ·",
       dossierDescriptionBefore: "Direct and pharmacological class review across",
       dossierDescriptionAfter: "sections.",
       pairsAnalyzed: "Pairs analyzed",
@@ -334,6 +338,8 @@ export const translations: Record<Region, TranslationDictionary> = {
       dossierTitle: "Dossiê de referência cruzada",
       copyLink: "Copiar link",
       linkCopied: "Link copiado",
+      exportPdf: "Exportar PDF",
+      printSubtitle: "Gerado via RxCross ·",
       dossierDescriptionBefore:
         "Análise direta e por classe farmacológica nas seções de",
       dossierDescriptionAfter: ".",

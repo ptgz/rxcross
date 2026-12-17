@@ -60,8 +60,8 @@ export function RxCrossWorkspace() {
   }
 
   return (
-    <div className="min-h-screen pb-24">
-      <header className="border-b border-border bg-surface">
+    <div className="min-h-screen pb-24 print:min-h-0 print:pb-0">
+      <header className="border-b border-border bg-surface print:hidden">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2.5">
@@ -106,8 +106,8 @@ export function RxCrossWorkspace() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl px-4 pt-10 sm:px-6 sm:pt-12">
-        <div className="mb-8 max-w-[64ch]">
+      <main className="mx-auto max-w-4xl px-4 pt-10 sm:px-6 sm:pt-12 print:max-w-none print:px-0 print:pt-0">
+        <div className="mb-8 max-w-[64ch] print:hidden">
           <h1 className="font-serif text-3xl font-medium tracking-tight text-ink sm:text-[38px] sm:leading-[1.15]">
             {t.hero.title}
           </h1>

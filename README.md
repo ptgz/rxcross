@@ -125,3 +125,9 @@ Copy `.env.example` to `.env.local` if you want higher openFDA rate limits:
 ## Educational & Portfolio Disclaimer
 
 This application is an educational and portfolio project powered by public **openFDA** and **RxNorm (NLM/NIH)** data. Textual cross-checking of FDA drug labels is not a comprehensive clinical decision support system and does not replace evaluation by a licensed physician or pharmacist.
+
+---
+
+## License
+
+This project is licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** — see [LICENSE](./LICENSE) for the full text.

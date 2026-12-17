@@ -1,4 +1,6 @@
-# RxCross — FDA Drug Label Interaction Checker
+<img src="./public/logo-horizontal.svg" alt="RxCross" height="44" />
+
+# FDA Drug Label Interaction Checker
 
 A clinical web MVP for cross-checking drug interactions directly against official FDA drug labels, built with **Next.js (App Router)**, **TypeScript**, and **Tailwind CSS** — zero database required and ready for one-click deployment on **Vercel**.
 

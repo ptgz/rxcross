@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { translations } from "@/lib/i18n";
 import { parseRegionParam, replaceShareUrl } from "@/lib/share-url";
 import type { Region } from "@/lib/types";
 import { DisclaimerBar } from "./DisclaimerBar";
-import { InteractionChecker } from "./InteractionChecker";
+import {
+  InteractionChecker,
+  type RegionFallbackHandoff,
+} from "./InteractionChecker";
 import { RegionToggle } from "./RegionToggle";
 
 const REGION_CHANGE_EVENT = "rxcross:region-change";
@@ -30,6 +33,8 @@ function getServerRegionSnapshot(): Region {
 }
 
 export function RxCrossWorkspace() {
+  const [pendingHandoff, setPendingHandoff] =
+    useState<RegionFallbackHandoff | null>(null);
   const region = useSyncExternalStore(
     subscribeRegion,
     getClientRegionSnapshot,
@@ -43,7 +48,14 @@ export function RxCrossWorkspace() {
   }, [t.lang]);
 
   function handleRegionChange(nextRegion: Region) {
+    setPendingHandoff(null);
     replaceShareUrl(nextRegion, []);
+    window.dispatchEvent(new Event(REGION_CHANGE_EVENT));
+  }
+
+  function handleRegionFallback(handoff: RegionFallbackHandoff) {
+    setPendingHandoff(handoff);
+    replaceShareUrl(handoff.targetRegion, handoff.drugs);
     window.dispatchEvent(new Event(REGION_CHANGE_EVENT));
   }
 
@@ -105,7 +117,12 @@ export function RxCrossWorkspace() {
         </div>
 
         {/* Keyed by region so switching US <-> BR cleanly clears chips, search state, and results */}
-        <InteractionChecker key={region} region={region} />
+        <InteractionChecker
+          key={region}
+          region={region}
+          initialHandoff={pendingHandoff}
+          onRegionFallback={handleRegionFallback}
+        />
       </main>
 
       <DisclaimerBar region={region} />

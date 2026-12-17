@@ -55,6 +55,8 @@ export interface TranslationDictionary {
     rateLimitTitle: string;
     missingLabelsTitle: string;
     missingLabelFallback: string;
+    regionFallbackButton: string;
+    regionFallbackLoading: string;
     boxedWarningsHeading: string;
     boxedWarningsSubtitle: string;
     boxedWarningCardBadge: string;
@@ -182,6 +184,8 @@ export const translations: Record<Region, TranslationDictionary> = {
       rateLimitTitle: "openFDA rate limit reached",
       missingLabelsTitle: "Some FDA drug labels could not be retrieved",
       missingLabelFallback: "Label not found in the public openFDA catalog.",
+      regionFallbackButton: "Check in BR (ANVISA) instead →",
+      regionFallbackLoading: "Switching to BR (ANVISA)...",
       boxedWarningsHeading: "FDA Boxed Warnings",
       boxedWarningsSubtitle: "Highest-level safety notice on official label",
       boxedWarningCardBadge: "Boxed Warning — FDA",
@@ -335,6 +339,8 @@ export const translations: Record<Region, TranslationDictionary> = {
       missingLabelsTitle: "Algumas bulas da ANVISA não puderam ser obtidas",
       missingLabelFallback:
         "Bula não encontrada no catálogo público da ANVISA (Prescri API).",
+      regionFallbackButton: "Verificar nos EUA (FDA) →",
+      regionFallbackLoading: "Trocando para EUA (FDA)...",
       boxedWarningsHeading: "Alertas em Destaque — ANVISA",
       boxedWarningsSubtitle:
         "Aviso de segurança de nível mais alto na bula oficial",

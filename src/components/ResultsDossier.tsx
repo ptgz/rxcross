@@ -13,6 +13,8 @@ import { HighlightedExcerpt } from "./HighlightedExcerpt";
 
 interface ResultsDossierProps {
   report: CheckInteractionsResponse;
+  onRegionFallback?: (targetRegion: Region) => void;
+  isSwitchingRegion?: boolean;
 }
 
 function formatEffectiveDate(raw?: string): string | null {
@@ -89,7 +91,11 @@ function PairStatusBadge({
   );
 }
 
-export function ResultsDossier({ report }: ResultsDossierProps) {
+export function ResultsDossier({
+  report,
+  onRegionFallback,
+  isSwitchingRegion = false,
+}: ResultsDossierProps) {
   const [expandedSections, setExpandedSections] = useState<
     Record<string, boolean>
   >({});
@@ -101,6 +107,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
 
   const region: Region = report.region === "br" ? "br" : "us";
   const isBr = region === "br";
+  const oppositeRegion: Region = isBr ? "us" : "br";
   const t = translations[region].results;
 
   const drugsWithBoxed = report.drugs.filter((d) => d.hasBoxedWarning);
@@ -517,6 +524,25 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
               </li>
             ))}
           </ul>
+          {onRegionFallback && (
+            <div className="mt-3">
+              <button
+                type="button"
+                disabled={isSwitchingRegion}
+                onClick={() => onRegionFallback(oppositeRegion)}
+                className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-surface px-3 py-1.5 text-xs font-medium text-amber-ink transition-colors hover:border-accent hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isSwitchingRegion ? (
+                  <>
+                    <span className="h-3 w-3 animate-spin rounded-full border-2 border-amber-ink/30 border-t-amber-ink" />
+                    <span>{t.regionFallbackLoading}</span>
+                  </>
+                ) : (
+                  <span>{t.regionFallbackButton}</span>
+                )}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

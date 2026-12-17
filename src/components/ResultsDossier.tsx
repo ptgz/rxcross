@@ -55,10 +55,19 @@ function PairStatusBadge({
       );
     }
 
+    if (pair.matchType === "class") {
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/70 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
+          {t.badges.classMention}
+        </span>
+      );
+    }
+
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/70 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
-        {t.badges.classMention}
+      <span className="inline-flex items-center gap-1.5 rounded-sm border border-slate-300/90 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+        <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
+        {t.badges.crossSensitivity}
       </span>
     );
   }
@@ -234,7 +243,9 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                   ? "border-crimson-border"
                   : pair.matchType === "class"
                     ? "border-amber-border"
-                    : "border-border"
+                    : pair.matchType === "cross_sensitivity"
+                      ? "border-slate-300/80"
+                      : "border-border"
               }`}
             >
               <header className="flex flex-col gap-2 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
@@ -271,59 +282,81 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                           key={matchKey}
                           className={idx === 0 ? "pb-4" : "py-4 last:pb-0"}
                         >
-                          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div className="flex flex-wrap items-center gap-2">
+                          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span
                                 className={`rounded-xs px-1.5 py-0.5 text-[11px] font-medium ${
                                   match.matchType === "direct"
                                     ? "bg-crimson-soft text-crimson"
-                                    : "bg-amber-highlight/80 text-amber-ink"
+                                    : match.matchType === "class"
+                                      ? "bg-amber-highlight/80 text-amber-ink"
+                                      : "border border-slate-300/80 bg-slate-100 text-slate-700"
                                 }`}
                               >
                                 {match.matchType === "direct"
                                   ? t.badges.directTag
-                                  : t.badges.classTag}
+                                  : match.matchType === "class"
+                                    ? t.badges.classTag
+                                    : t.badges.crossSensitivityTag}
                               </span>
 
-                              {match.matchType === "direct" ? (
-                                <span className="font-medium text-ink">
-                                  {t.directMatchIn}{" "}
-                                  <span className="text-accent">
-                                    {match.sourceDrugName}
-                                  </span>{" "}
-                                  {t.directMatchLabelMentioning}{" "}
-                                  <span className="text-amber-ink">
-                                    {match.targetDrugName}
-                                  </span>
-                                </span>
-                              ) : (
-                                <span className="font-medium text-ink">
-                                  <span className="text-accent">
-                                    {match.sourceDrugName}
-                                  </span>{" "}
-                                  {t.classMatchLabelMentions}{" "}
-                                  <span className="text-amber-ink">
-                                    {match.primaryMatchedTerm}
-                                  </span>{" "}
-                                  <span className="font-normal text-muted">
-                                    {t.classMatchClassOf(
-                                      match.targetDrugName,
-                                      match.matchedClass &&
-                                        match.matchedClass.toLowerCase() !==
-                                          match.primaryMatchedTerm.toLowerCase()
-                                        ? match.matchedClass
-                                        : undefined
-                                    )}
-                                  </span>
-                                </span>
-                              )}
+                              <span className="rounded-xs border border-border bg-paper px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                                {t.sections[match.section] ??
+                                  match.sectionLabel}
+                              </span>
                             </div>
 
-                            <span className="rounded-sm bg-paper px-2 py-0.5 text-muted">
-                              {t.sectionPrefix}{" "}
-                              {t.sections[match.section] ?? match.sectionLabel}
-                            </span>
+                            {!match.matchedClass ? (
+                              <span className="font-medium text-ink">
+                                {t.directMatchIn}{" "}
+                                <span className="text-accent">
+                                  {match.sourceDrugName}
+                                </span>{" "}
+                                {t.directMatchLabelMentioning}{" "}
+                                <span
+                                  className={
+                                    match.matchType === "cross_sensitivity"
+                                      ? "text-slate-700"
+                                      : "text-amber-ink"
+                                  }
+                                >
+                                  {match.targetDrugName}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="font-medium text-ink">
+                                <span className="text-accent">
+                                  {match.sourceDrugName}
+                                </span>{" "}
+                                {t.classMatchLabelMentions}{" "}
+                                <span
+                                  className={
+                                    match.matchType === "cross_sensitivity"
+                                      ? "text-slate-700"
+                                      : "text-amber-ink"
+                                  }
+                                >
+                                  {match.primaryMatchedTerm}
+                                </span>{" "}
+                                <span className="font-normal text-muted">
+                                  {t.classMatchClassOf(
+                                    match.targetDrugName,
+                                    match.matchedClass &&
+                                      match.matchedClass.toLowerCase() !==
+                                        match.primaryMatchedTerm.toLowerCase()
+                                      ? match.matchedClass
+                                      : undefined
+                                  )}
+                                </span>
+                              </span>
+                            )}
                           </div>
+
+                          {match.matchType === "cross_sensitivity" && (
+                            <p className="mb-2.5 max-w-[68ch] text-xs leading-relaxed text-slate-600">
+                              {t.crossSensitivityNote}
+                            </p>
+                          )}
 
                           {isExpanded ? (
                             <div className="max-h-72 overflow-y-auto rounded-sm border border-border bg-paper/60 px-4 py-3">
@@ -335,7 +368,13 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                               </p>
                             </div>
                           ) : (
-                            <blockquote className="max-w-[68ch] border-l-2 border-amber-border pl-4 font-serif text-[15.5px] leading-[1.68] text-ink/90">
+                            <blockquote
+                              className={`max-w-[68ch] border-l-2 pl-4 font-serif text-[15.5px] leading-[1.68] text-ink/90 ${
+                                match.matchType === "cross_sensitivity"
+                                  ? "border-slate-300"
+                                  : "border-amber-border"
+                              }`}
+                            >
                               <HighlightedExcerpt
                                 text={match.excerpt}
                                 terms={match.matchedTerms}

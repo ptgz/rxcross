@@ -60,11 +60,14 @@ export interface TranslationDictionary {
     badges: {
       directMention: string;
       classMention: string;
+      crossSensitivity: string;
       incompleteData: string;
       noMention: string;
       directTag: string;
       classTag: string;
+      crossSensitivityTag: string;
     };
+    crossSensitivityNote: string;
     directMatchIn: string;
     directMatchLabelMentioning: string;
     classMatchLabelMentions: string;
@@ -172,11 +175,15 @@ export const translations: Record<Region, TranslationDictionary> = {
       badges: {
         directMention: "Direct mention",
         classMention: "Class-level mention",
+        crossSensitivity: "Cross-sensitivity / history",
         incompleteData: "Incomplete openFDA data",
         noMention: "No interaction mentioned",
         directTag: "Direct",
         classTag: "Class",
+        crossSensitivityTag: "Cross-sensitivity / history",
       },
+      crossSensitivityNote:
+        "Mentioned in contraindications/warnings as a possible allergy or prior reaction — not necessarily a co-administration interaction.",
       directMatchIn: "In",
       directMatchLabelMentioning: "label mentioning",
       classMatchLabelMentions: "label mentions",
@@ -300,11 +307,15 @@ export const translations: Record<Region, TranslationDictionary> = {
       badges: {
         directMention: "Menção direta",
         classMention: "Menção por classe",
+        crossSensitivity: "Sensibilidade cruzada / histórico",
         incompleteData: "Dados incompletos da ANVISA",
         noMention: "Nenhuma interação mencionada",
         directTag: "Direta",
         classTag: "Classe",
+        crossSensitivityTag: "Sensibilidade cruzada / histórico",
       },
+      crossSensitivityNote:
+        "Mencionado em contraindicações/advertências como possível alergia ou reação prévia — não necessariamente uma interação de uso simultâneo.",
       directMatchIn: "Na bula de",
       directMatchLabelMentioning: "menção a",
       classMatchLabelMentions: "menciona",

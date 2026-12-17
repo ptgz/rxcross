@@ -23,8 +23,15 @@ export type LabelSectionKey =
   | "contraindications"
   | "boxed_warning";
 
-export type ExcerptMatchType = "direct" | "class";
-export type PairMatchType = "direct" | "class" | "both" | "none";
+export type SectionCategory = "interaction" | "contraindication" | "warning";
+
+export type ExcerptMatchType = "direct" | "class" | "cross_sensitivity";
+export type PairMatchType =
+  | "direct"
+  | "class"
+  | "both"
+  | "cross_sensitivity"
+  | "none";
 
 export interface DrugLabelRecord {
   queryName: string;
@@ -57,6 +64,7 @@ export interface LabelExcerptMatch {
   matchedClass?: string;
   primaryMatchedTerm: string;
   section: LabelSectionKey;
+  sectionCategory: SectionCategory;
   sectionLabel: string;
   excerpt: string;
   fullSectionText: string;
@@ -101,6 +109,7 @@ export interface CheckInteractionsResponse {
     pairsWithMentions: number;
     directMentionPairs: number;
     classMentionPairs: number;
+    crossSensitivityPairs: number;
     drugsWithBoxedWarning: number;
     drugsNotFound: number;
     rateLimited: boolean;

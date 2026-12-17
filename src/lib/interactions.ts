@@ -3,11 +3,13 @@ import { stripSaltSuffix } from "./rxnorm";
 import type {
   CheckInteractionsResponse,
   DrugLabelRecord,
+  ExcerptMatchType,
   LabelExcerptMatch,
   LabelSectionKey,
   PairInteractionResult,
   PairMatchType,
   Region,
+  SectionCategory,
   SelectedDrug,
 } from "./types";
 
@@ -17,6 +19,67 @@ const SECTION_LABELS: Record<LabelSectionKey, string> = {
   warnings: "Warnings & Precautions",
   boxed_warning: "Boxed Warning",
 };
+
+const SECTION_CATEGORIES: Record<LabelSectionKey, SectionCategory> = {
+  drug_interactions: "interaction",
+  contraindications: "contraindication",
+  warnings: "warning",
+  boxed_warning: "warning",
+};
+
+const SECTION_CATEGORY_RANK: Record<SectionCategory, number> = {
+  interaction: 0,
+  contraindication: 1,
+  warning: 2,
+};
+
+const EXCERPT_MATCH_TYPE_RANK: Record<ExcerptMatchType, number> = {
+  direct: 0,
+  class: 1,
+  cross_sensitivity: 2,
+};
+
+const CROSS_SENSITIVITY_WINDOW_CHARS = 160;
+
+const CROSS_SENSITIVITY_CUES = [
+  // PT-BR
+  "hipersensibilidade",
+  "alergia",
+  "alergico",
+  "alergica",
+  "angioedema",
+  "anafilaxia",
+  "broncospasmo",
+  "urticaria",
+  "depois do uso",
+  "apos o uso",
+  "apos a administracao",
+  "historico de",
+  "reacao cruzada",
+  // EN
+  "hypersensitivity",
+  "allergy",
+  "allergic",
+  "anaphylaxis",
+  "bronchospasm",
+  "history of",
+  "cross-reactivity",
+  "after taking",
+  "following use",
+];
+
+const CROSS_SENSITIVITY_CUE_REGEX = new RegExp(
+  `(?<![a-z0-9])(?:${CROSS_SENSITIVITY_CUES.map((c) =>
+    c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  ).join("|")}|ex\\.?:|e\\.g\\.)`,
+  "i"
+);
+
+function hasCrossSensitivityCue(contextWindow: string): boolean {
+  if (!contextWindow) return false;
+  const folded = foldDiacritics(contextWindow).toLowerCase();
+  return CROSS_SENSITIVITY_CUE_REGEX.test(folded);
+}
 
 const SEARCHABLE_SECTIONS: LabelSectionKey[] = [
   "drug_interactions",
@@ -177,7 +240,12 @@ function extractExcerptsFromText(
   text: string,
   terms: string[],
   maxExcerpts = 2
-): Array<{ excerpt: string; matchedTerms: string[]; primaryMatchedTerm: string }> {
+): Array<{
+  excerpt: string;
+  matchedTerms: string[];
+  primaryMatchedTerm: string;
+  contextWindow: string;
+}> {
   if (!text || terms.length === 0) return [];
 
   const foldedTerms = Array.from(
@@ -216,6 +284,7 @@ function extractExcerptsFromText(
     excerpt: string;
     matchedTerms: string[];
     primaryMatchedTerm: string;
+    contextWindow: string;
   }> = [];
   const usedRanges: Array<[number, number]> = [];
 
@@ -282,10 +351,15 @@ function extractExcerptsFromText(
       snippetTerms.add(snippet.slice(sStart, sEnd).toLowerCase());
     }
 
+    const contextStart = Math.max(0, m.index - CROSS_SENSITIVITY_WINDOW_CHARS);
+    const contextEnd = Math.min(text.length, m.end + CROSS_SENSITIVITY_WINDOW_CHARS);
+    const contextWindow = text.slice(contextStart, contextEnd);
+
     results.push({
       excerpt: snippet,
       matchedTerms: Array.from(snippetTerms),
       primaryMatchedTerm: m.term,
+      contextWindow,
     });
   }
 
@@ -316,17 +390,27 @@ function findDirectionalMatches(
 
     const combinedText = blocks.join(" ");
     const fullSectionText = capSectionText(combinedText);
+    const sectionCategory = SECTION_CATEGORIES[section];
+    const isContraindicationOrWarning =
+      sectionCategory === "contraindication" || sectionCategory === "warning";
 
     // Tier 1: Direct literal drug mention
     if (directTerms.length > 0) {
       const excerpts = extractExcerptsFromText(combinedText, directTerms, 2);
       for (const item of excerpts) {
+        const matchType: ExcerptMatchType =
+          isContraindicationOrWarning &&
+          hasCrossSensitivityCue(item.contextWindow)
+            ? "cross_sensitivity"
+            : "direct";
+
         directMatches.push({
           sourceDrugName: sourceDrug.name,
           targetDrugName: targetDrug.name,
-          matchType: "direct",
+          matchType,
           primaryMatchedTerm: item.primaryMatchedTerm,
           section,
+          sectionCategory,
           sectionLabel: SECTION_LABELS[section],
           excerpt: item.excerpt,
           fullSectionText,
@@ -340,13 +424,20 @@ function findDirectionalMatches(
     for (const group of classGroups) {
       const excerpts = extractExcerptsFromText(combinedText, group.terms, 1);
       for (const item of excerpts) {
+        const matchType: ExcerptMatchType =
+          isContraindicationOrWarning &&
+          hasCrossSensitivityCue(item.contextWindow)
+            ? "cross_sensitivity"
+            : "class";
+
         classMatches.push({
           sourceDrugName: sourceDrug.name,
           targetDrugName: targetDrug.name,
-          matchType: "class",
+          matchType,
           matchedClass: group.className,
           primaryMatchedTerm: item.primaryMatchedTerm,
           section,
+          sectionCategory,
           sectionLabel: SECTION_LABELS[section],
           excerpt: item.excerpt,
           fullSectionText,
@@ -375,10 +466,14 @@ function trimBoxedWarning(text: string | null): string | null {
 function resolvePairMatchType(matches: LabelExcerptMatch[]): PairMatchType {
   const hasDirect = matches.some((m) => m.matchType === "direct");
   const hasClass = matches.some((m) => m.matchType === "class");
+  const hasCrossSensitivity = matches.some(
+    (m) => m.matchType === "cross_sensitivity"
+  );
 
   if (hasDirect && hasClass) return "both";
   if (hasDirect) return "direct";
   if (hasClass) return "class";
+  if (hasCrossSensitivity) return "cross_sensitivity";
   return "none";
 }
 
@@ -411,8 +506,14 @@ export function buildInteractionReport(
         region
       );
       const allMatches = [...matchesAtoB, ...matchesBtoA].sort((a, b) => {
-        if (a.matchType === b.matchType) return 0;
-        return a.matchType === "direct" ? -1 : 1;
+        const sectionDiff =
+          SECTION_CATEGORY_RANK[a.sectionCategory] -
+          SECTION_CATEGORY_RANK[b.sectionCategory];
+        if (sectionDiff !== 0) return sectionDiff;
+        return (
+          EXCERPT_MATCH_TYPE_RANK[a.matchType] -
+          EXCERPT_MATCH_TYPE_RANK[b.matchType]
+        );
       });
 
       const missingLabels: string[] = [];
@@ -440,12 +541,13 @@ export function buildInteractionReport(
     }
   }
 
-  // Sort pairs with actionable findings first: both -> direct -> class -> incomplete -> none
+  // Sort pairs with actionable findings first: both -> direct -> class -> cross_sensitivity -> incomplete -> none
   const matchTypeRank: Record<PairMatchType, number> = {
     both: 0,
     direct: 1,
     class: 2,
-    none: 3,
+    cross_sensitivity: 3,
+    none: 4,
   };
 
   pairs.sort((a, b) => {
@@ -490,6 +592,9 @@ export function buildInteractionReport(
       ).length,
       classMentionPairs: pairs.filter(
         (p) => p.matchType === "class" || p.matchType === "both"
+      ).length,
+      crossSensitivityPairs: pairs.filter(
+        (p) => p.matchType === "cross_sensitivity"
       ).length,
       drugsWithBoxedWarning: drugsSummary.filter((d) => d.hasBoxedWarning).length,
       drugsNotFound: drugsSummary.filter((d) => !d.foundInOpenFda).length,

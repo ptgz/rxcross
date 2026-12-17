@@ -356,6 +356,15 @@ function classifyPortugueseSectionKey(rawKey: string): LabelSectionKey | null {
     return "warnings";
   }
 
+  if (
+    folded.includes("reac") ||
+    folded.includes("efeitos_adversos") ||
+    folded.includes("efeitos adversos") ||
+    folded.includes("males")
+  ) {
+    return "adverse_reactions";
+  }
+
   return null;
 }
 
@@ -383,6 +392,7 @@ function emptyLabelRecord(
       warnings: [],
       contraindications: [],
       boxed_warning: [],
+      adverse_reactions: [],
     },
   };
 }
@@ -420,14 +430,17 @@ function parseBulaSections(bula: Record<string, unknown>): DrugLabelRecord["sect
     warnings: [],
     contraindications: [],
     boxed_warning: [],
+    adverse_reactions: [],
   };
 
   const addToBucket = (bucket: LabelSectionKey | null, value: unknown) => {
     if (!bucket) return;
+    const target = sections[bucket];
+    if (!target) return;
     const blocks = extractTextBlocks(value);
     for (const block of blocks) {
-      if (block && !sections[bucket].includes(block)) {
-        sections[bucket].push(block);
+      if (block && !target.includes(block)) {
+        target.push(block);
       }
     }
   };

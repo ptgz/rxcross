@@ -1,0 +1,885 @@
+[33mcommit 3ca8a8a300df8ac517a00fad3fb7cd6b9acba6c1[m
+Author: UCB - UNASP-EC - Leonardo de Souza Portugal <leonardo.portugal@unasp.edu.br>
+Date:   Thu Dec 17 11:54:48 2026 -0300
+
+    feat: add US (FDA) / BR (ANVISA) region toggle and Prescri API support
+
+[1mdiff --git a/.env.example b/.env.example[m
+[1mindex 17319fa..32031ae 100644[m
+[1m--- a/.env.example[m
+[1m+++ b/.env.example[m
+[36m@@ -2,3 +2,7 @@[m
+ # The app works without a key at lower rate limits[m
+ # (without key: 240 req/min and 1,000 req/day; with key: 240 req/min and 120,000 req/day).[m
+ OPENFDA_API_KEY=[m
+[32m+[m
+[32m+[m[32m# Required for BR (ANVISA) region mode: Prescri Public API key (https://remedios.prescri.com.br)[m
+[32m+[m[32m# Set this in .env.local for local development and in Vercel Project Settings -> Environment Variables.[m
+[32m+[m[32mPRESCRI_API_KEY=[m
+[1mdiff --git a/README.md b/README.md[m
+[1mindex bd241c1..ae4fe37 100644[m
+[1m--- a/README.md[m
+[1m+++ b/README.md[m
+[36m@@ -2,9 +2,9 @@[m
+   <img src="./public/logo-horizontal.svg" alt="RxCross" width="736" />[m
+ </p>[m
+ [m
+[31m-# FDA Drug Label Interaction Checker[m
+[32m+[m[32m# FDA & ANVISA Drug Label Interaction Checker[m
+ [m
+[31m-A clinical web MVP for cross-checking drug interactions directly against official FDA drug labels, built with **Next.js (App Router)**, **TypeScript**, and **Tailwind CSS** — zero database required and ready for one-click deployment on **Vercel**.[m
+[32m+[m[32mA clinical web MVP for cross-checking drug interactions directly against official **U.S. FDA drug labels** and **Brazilian ANVISA bulas**, built with **Next.js (App Router)**, **TypeScript**, and **Tailwind CSS** — zero database required and ready for one-click deployment on **Vercel**.[m
+ [m
+ ---[m
+ [m
+[36m@@ -14,8 +14,11 @@[m [mA clinical web MVP for cross-checking drug interactions directly against officia[m
+ - **Language:** TypeScript[m
+ - **Styling:** Tailwind CSS v4 with editorial clinical typography (**Newsreader** + **IBM Plex Sans**)[m
+ - **Data Sources:**[m
+[31m-  - **RxNorm REST API (NLM/NIH)** — active ingredient autocomplete, normalization, and `RxCUI` lookup[m
+[31m-  - **openFDA Drug Label API** — structured official FDA prescribing information (`drug_interactions`, `warnings` / `warnings_and_cautions`, `contraindications`, and `boxed_warning`)[m
+[32m+[m[32m  - **US (`US (FDA)`):**[m
+[32m+[m[32m    - **RxNorm REST API (NLM/NIH)** — active ingredient autocomplete, normalization, and `RxCUI` lookup[m
+[32m+[m[32m    - **openFDA Drug Label API** — structured official FDA prescribing information (`drug_interactions`, `warnings` / `warnings_and_cautions`, `contraindications`, and `boxed_warning`)[m
+[32m+[m[32m  - **BR (`BR (ANVISA)`):**[m
+[32m+[m[32m    - **ANVISA via Prescri API (`remedios.prescri.com.br/api/public/v1`)** — Brazilian medication/active-ingredient search (`/busca`) and structured *bula* sections (`/bulas/{slug}`)[m
+ [m
+ ---[m
+ [m
+[36m@@ -36,8 +39,8 @@[m [mFDA prescribing information frequently warns about entire drug classes rather th[m
+ [m
+ To address this, `POST /api/check` runs a two-tier cross-check across `drug_interactions`, `contraindications`, `warnings`, and `boxed_warning`:[m
+ [m
+[31m-1. **Tier 1 — Direct mention:** Scans Drug A's label for Drug B's normalized active ingredient, salt-stripped root, and FDA generic/brand names (and vice versa) using word-boundary (`\b`) case-insensitive regex.[m
+[31m-2. **Tier 2 — Pharmacological class-level mention (`pharm_class_epc`):** Strips the `[EPC]` tag from each drug's `openfda.pharm_class_epc` metadata and maps it to common FDA label acronyms and synonyms in `src/lib/pharm-classes.ts` (e.g., *Selective Serotonin Reuptake Inhibitor* → `SSRI`/`SSRIs`; *Nonsteroidal Anti-inflammatory Drug* → `NSAID`/`NSAIDs`; *HMG-CoA Reductase Inhibitor* → `statin`/`statins`; *Monoamine Oxidase Inhibitor* → `MAOI`/`MAOIs`; plus ACE inhibitors, beta-blockers, benzodiazepines, opioids, anticoagulants, corticosteroids, SNRIs, and PPIs).[m
+[32m+[m[32m1. **Tier 1 — Direct mention:** Scans Drug A's label for Drug B's normalized active ingredient, salt-stripped root (English and Portuguese), and generic/brand names (and vice versa) using accent- and case-insensitive word-boundary matching.[m
+[32m+[m[32m2. **Tier 2 — Pharmacological class-level mention (`pharm_class_epc` / Portuguese class synonyms):** Strips the `[EPC]` tag from each drug's `openfda.pharm_class_epc` metadata (or ANVISA therapeutic class / active-ingredient class mapping in BR mode) and expands it to clinical acronyms and synonyms in `src/lib/pharm-classes.ts` — including English (`SSRI`, `NSAID`, `statin`, `MAOI`, `PPI`, etc.) and Portuguese (`ISRS`, `AINE`/`AINEs`, `anti-inflamatório não esteroidal`, `IMAO`, `inibidor da MAO`, `benzodiazepínico`, `opioide`, `anticoagulante`, `corticosteroide`, `IBP`, `estatina`, `betabloqueador`).[m
+ [m
+ Each pair reports whether findings are `direct`, `class`, `both`, or `none`, highlighting the exact matched term in context and displaying the triggering pharmacological class.[m
+ [m
+[36m@@ -46,8 +49,8 @@[m [mEach pair reports whether findings are `direct`, `class`, `both`, or `none`, hig[m
+ ## Architecture[m
+ [m
+ ### Route Handlers[m
+[31m-- `GET /api/drugs?q=...` — Proxies RxNorm on the server (avoiding CORS), filters strictly to `IN` and `MIN` concepts, deduplicates by normalized name, and ranks exact/prefix matches first.[m
+[31m-- `POST /api/check` — Accepts 2–8 drugs, fetches their FDA labels in parallel from openFDA, performs bidirectional pairwise cross-checking, extracts sentence-aware excerpts, flags `boxed_warning` notices, and returns structured error states for missing labels (`404`) or rate limits (`429`).[m
+[32m+[m[32m- `GET /api/drugs?q=...&region=us|br` — Proxies RxNorm (`region=us`, default) filtering strictly to `IN` and `MIN` concepts, or Prescri's ANVISA `/busca` endpoint (`region=br`, minimum 3 characters, 400ms client debounce).[m
+[32m+[m[32m- `POST /api/check` — Accepts `{ region?: "us" | "br", drugs }` (2–8 drugs), fetches FDA labels from openFDA or ANVISA *bulas* from Prescri in parallel, performs bidirectional two-tier pairwise cross-checking, extracts sentence-aware excerpts, flags `boxed_warning` notices, and returns structured error states for missing labels (`404`), missing `PRESCRI_API_KEY` (`503`), or rate limits (`429`).[m
+ [m
+ ### Project Structure[m
+ [m
+[36m@@ -55,21 +58,24 @@[m [mEach pair reports whether findings are `direct`, `class`, `both`, or `none`, hig[m
+ src/[m
+ ├── app/[m
+ │   ├── api/[m
+[31m-│   │   ├── drugs/route.ts      # GET /api/drugs?q=... (RxNorm IN/MIN autocomplete)[m
+[31m-│   │   └── check/route.ts      # POST /api/check (openFDA label cross-checker)[m
+[32m+[m[32m│   │   ├── drugs/route.ts      # GET /api/drugs?q=...&region=us|br (RxNorm / Prescri ANVISA)[m
+[32m+[m[32m│   │   └── check/route.ts      # POST /api/check (openFDA / ANVISA bula cross-checker)[m
+ │   ├── globals.css             # Clinical palette tokens and base styles[m
+ │   ├── layout.tsx              # Newsreader + IBM Plex Sans fonts and metadata[m
+ │   └── page.tsx                # Main checker workspace[m
+ ├── components/[m
+[31m-│   ├── DisclaimerBar.tsx       # Fixed educational disclaimer footer[m
+[31m-│   ├── DrugSearchInput.tsx     # Keyboard-accessible RxNorm autocomplete[m
+[31m-│   ├── HighlightedExcerpt.tsx  # Term highlighting inside FDA label excerpts[m
+[31m-│   ├── InteractionChecker.tsx  # Selected chips, one-click examples, check trigger[m
+[31m-│   └── ResultsDossier.tsx      # Summary ledger, Boxed Warnings, pairwise dossier[m
+[32m+[m[32m│   ├── DisclaimerBar.tsx       # Dynamic US/BR educational disclaimer footer[m
+[32m+[m[32m│   ├── DrugSearchInput.tsx     # Keyboard-accessible RxNorm / ANVISA autocomplete[m
+[32m+[m[32m│   ├── HighlightedExcerpt.tsx  # Accent-insensitive term highlighting inside label excerpts[m
+[32m+[m[32m│   ├── InteractionChecker.tsx  # Selected chips, region-aware examples, check trigger[m
+[32m+[m[32m│   ├── RegionToggle.tsx        # Compact segmented US (FDA) | BR (ANVISA) switcher[m
+[32m+[m[32m│   ├── ResultsDossier.tsx      # Summary ledger, Boxed Warnings, pairwise dossier[m
+[32m+[m[32m│   └── RxCrossWorkspace.tsx    # Top-level region state, URL sync, header & layout[m
+ └── lib/[m
+     ├── interactions.ts         # Two-tier cross-check (direct + class) and excerpts[m
+     ├── openfda.ts              # openFDA client + EPC extraction (revalidate: 86400)[m
+[31m-    ├── pharm-classes.ts        # EPC normalization and clinical acronym/synonym map[m
+[32m+[m[32m    ├── pharm-classes.ts        # EPC & Portuguese class normalization and synonym map[m
+[32m+[m[32m    ├── prescri.ts              # Prescri ANVISA API client (/busca & /bulas/{slug})[m
+     ├── rxnorm.ts               # RxNorm client and IN/MIN filtering[m
+     └── types.ts                # Shared TypeScript interfaces[m
+ ```[m
+[36m@@ -108,25 +114,26 @@[m [mnpm run start[m
+ [m
+ ## Environment Variables[m
+ [m
+[31m-Copy `.env.example` to `.env.local` if you want higher openFDA rate limits:[m
+[32m+[m[32mCopy `.env.example` to `.env.local` to configure API keys for local development (never commit `.env.local` or real keys):[m
+ [m
+ | Variable | Required | Description |[m
+ | --- | --- | --- |[m
+[31m-| `OPENFDA_API_KEY` | No | Free API key from [openFDA](https://open.fda.gov/apis/authentication/). The app works without a key at 1,000 requests/day; adding a key increases the limit to 120,000 requests/day. |[m
+[32m+[m[32m| `OPENFDA_API_KEY` | No | Free API key from [openFDA](https://open.fda.gov/apis/authentication/). US mode works without a key at 1,000 requests/day; adding a key increases the limit to 120,000 requests/day. |[m
+[32m+[m[32m| `PRESCRI_API_KEY` | For `BR (ANVISA)` | API key from [Prescri](https://remedios.prescri.com.br) sent via the `x-api-key` header for Brazilian ANVISA medication search and *bula* retrieval. |[m
+ [m
+ ---[m
+ [m
+ ## Deploying to Vercel[m
+ [m
+ 1. Push this repository to GitHub and import it in Vercel.[m
+[31m-2. *(Optional)* Add `OPENFDA_API_KEY` under **Project Settings → Environment Variables**.[m
+[32m+[m[32m2. Add `PRESCRI_API_KEY` (required for **BR / ANVISA** mode) and optionally `OPENFDA_API_KEY` under **Project Settings → Environment Variables**.[m
+ 3. Deploy — no database or additional infrastructure is required.[m
+ [m
+ ---[m
+ [m
+ ## Educational & Portfolio Disclaimer[m
+ [m
+[31m-This application is an educational and portfolio project powered by public **openFDA** and **RxNorm (NLM/NIH)** data. Textual cross-checking of FDA drug labels is not a comprehensive clinical decision support system and does not replace evaluation by a licensed physician or pharmacist.[m
+[32m+[m[32mThis application is an educational and portfolio project powered by public **openFDA** and **RxNorm (NLM/NIH)** data (US mode) and official **ANVISA** *bula* data via the **Prescri API** (BR mode). Textual cross-checking of drug labels is not a comprehensive clinical decision support system and does not replace evaluation by a licensed physician or pharmacist.[m
+ [m
+ ---[m
+ [m
+[1mdiff --git a/src/app/api/check/route.ts b/src/app/api/check/route.ts[m
+[1mindex b159cbf..ed89916 100644[m
+[1m--- a/src/app/api/check/route.ts[m
+[1m+++ b/src/app/api/check/route.ts[m
+[36m@@ -1,12 +1,15 @@[m
+ import { NextRequest, NextResponse } from "next/server";[m
+ import { buildInteractionReport } from "@/lib/interactions";[m
+ import { fetchOpenFdaLabel } from "@/lib/openfda";[m
+[32m+[m[32mimport { fetchPrescriBula, getPrescriApiKey } from "@/lib/prescri";[m
+ import { normalizeDrugName, toTitleCase } from "@/lib/rxnorm";[m
+[31m-import type { SelectedDrug } from "@/lib/types";[m
+[32m+[m[32mimport type { Region, SelectedDrug } from "@/lib/types";[m
+ [m
+ interface CheckRequestBody {[m
+[32m+[m[32m  region?: Region;[m
+   drugs?: Array<{[m
+     rxcui?: string;[m
+[32m+[m[32m    slug?: string;[m
+     name?: string;[m
+     normalizedName?: string;[m
+   }>;[m
+[36m@@ -14,6 +17,10 @@[m [minterface CheckRequestBody {[m
+ [m
+ const MAX_DRUGS_PER_CHECK = 8;[m
+ [m
+[32m+[m[32mfunction parseRegion(raw?: string): Region {[m
+[32m+[m[32m  return raw?.toLowerCase() === "br" ? "br" : "us";[m
+[32m+[m[32m}[m
+[32m+[m
+ export async function POST(request: NextRequest) {[m
+   let body: CheckRequestBody;[m
+ [m
+[36m@@ -26,6 +33,8 @@[m [mexport async function POST(request: NextRequest) {[m
+     );[m
+   }[m
+ [m
+[32m+[m[32m  const region = parseRegion(body.region);[m
+[32m+[m
+   if (!Array.isArray(body.drugs) || body.drugs.length < 2) {[m
+     return NextResponse.json([m
+       { error: "Select at least 2 medications to check for interactions." },[m
+[36m@@ -42,6 +51,17 @@[m [mexport async function POST(request: NextRequest) {[m
+     );[m
+   }[m
+ [m
+[32m+[m[32m  if (region === "br" && !getPrescriApiKey()) {[m
+[32m+[m[32m    return NextResponse.json([m
+[32m+[m[32m      {[m
+[32m+[m[32m        error:[m
+[32m+[m[32m          "ANVISA (BR) interaction checking requires PRESCRI_API_KEY to be configured on the server.",[m
+[32m+[m[32m        code: "MISSING_API_KEY",[m
+[32m+[m[32m      },[m
+[32m+[m[32m      { status: 503 }[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+   // Normalize and deduplicate requested drugs[m
+   const deduped = new Map<string, SelectedDrug>();[m
+   for (const raw of body.drugs) {[m
+[36m@@ -54,6 +74,7 @@[m [mexport async function POST(request: NextRequest) {[m
+     if (!deduped.has(normalized)) {[m
+       deduped.set(normalized, {[m
+         rxcui: (raw.rxcui ?? "").trim(),[m
+[32m+[m[32m        slug: raw.slug?.trim() || undefined,[m
+         name: toTitleCase(normalized),[m
+         normalizedName: normalized,[m
+       });[m
+[36m@@ -69,19 +90,26 @@[m [mexport async function POST(request: NextRequest) {[m
+   }[m
+ [m
+   try {[m
+[31m-    const labels = await Promise.all(drugs.map((drug) => fetchOpenFdaLabel(drug)));[m
+[31m-    const report = buildInteractionReport(drugs, labels);[m
+[32m+[m[32m    const labels =[m
+[32m+[m[32m      region === "br"[m
+[32m+[m[32m        ? await Promise.all(drugs.map((drug) => fetchPrescriBula(drug)))[m
+[32m+[m[32m        : await Promise.all(drugs.map((drug) => fetchOpenFdaLabel(drug)));[m
+[32m+[m
+[32m+[m[32m    const report = buildInteractionReport(drugs, labels, region);[m
+ [m
+[31m-    const statusCode = report.summary.rateLimited && report.summary.drugsNotFound === drugs.length[m
+[31m-      ? 429[m
+[31m-      : 200;[m
+[32m+[m[32m    const statusCode =[m
+[32m+[m[32m      report.summary.rateLimited && report.summary.drugsNotFound === drugs.length[m
+[32m+[m[32m        ? 429[m
+[32m+[m[32m        : 200;[m
+ [m
+     return NextResponse.json(report, { status: statusCode });[m
+   } catch (error) {[m
+     const message =[m
+       error instanceof Error[m
+         ? error.message[m
+[31m-        : "Unexpected error while querying FDA labels in openFDA.";[m
+[32m+[m[32m        : region === "br"[m
+[32m+[m[32m          ? "Unexpected error while querying ANVISA bulas via Prescri API."[m
+[32m+[m[32m          : "Unexpected error while querying FDA labels in openFDA.";[m
+ [m
+     return NextResponse.json([m
+       {[m
+[1mdiff --git a/src/lib/prescri.ts b/src/lib/prescri.ts[m
+[1mnew file mode 100644[m
+[1mindex 0000000..3490190[m
+[1m--- /dev/null[m
+[1m+++ b/src/lib/prescri.ts[m
+[36m@@ -0,0 +1,645 @@[m
+[32m+[m[32mimport {[m
+[32m+[m[32m  extractPharmClasses,[m
+[32m+[m[32m  foldDiacritics,[m
+[32m+[m[32m  inferPortuguesePharmClasses,[m
+[32m+[m[32m} from "./pharm-classes";[m
+[32m+[m[32mimport { normalizeDrugName, toTitleCase } from "./rxnorm";[m
+[32m+[m[32mimport type {[m
+[32m+[m[32m  DrugLabelRecord,[m
+[32m+[m[32m  DrugSuggestion,[m
+[32m+[m[32m  LabelSectionKey,[m
+[32m+[m[32m  SelectedDrug,[m
+[32m+[m[32m} from "./types";[m
+[32m+[m
+[32m+[m[32mconst PRESCRI_BASE_URL = "https://remedios.prescri.com.br/api/public/v1";[m
+[32m+[m[32mconst CACHE_TTL_SECONDS = 86400;[m
+[32m+[m
+[32m+[m[32mexport type PrescriErrorCode =[m
+[32m+[m[32m  | "MISSING_API_KEY"[m
+[32m+[m[32m  | "RATE_LIMITED"[m
+[32m+[m[32m  | "NOT_FOUND"[m
+[32m+[m[32m  | "UPSTREAM_ERROR";[m
+[32m+[m
+[32m+[m[32mexport class PrescriApiError extends Error {[m
+[32m+[m[32m  statusCode: number;[m
+[32m+[m[32m  code: PrescriErrorCode;[m
+[32m+[m
+[32m+[m[32m  constructor(message: string, statusCode: number, code: PrescriErrorCode) {[m
+[32m+[m[32m    super(message);[m
+[32m+[m[32m    this.name = "PrescriApiError";[m
+[32m+[m[32m    this.statusCode = statusCode;[m
+[32m+[m[32m    this.code = code;[m
+[32m+[m[32m  }[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mexport function getPrescriApiKey(): string | null {[m
+[32m+[m[32m  const key = process.env.PRESCRI_API_KEY?.trim();[m
+[32m+[m[32m  return key ? key : null;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mexport function slugifyPortuguese(value: string): string {[m
+[32m+[m[32m  return foldDiacritics(value)[m
+[32m+[m[32m    .toLowerCase()[m
+[32m+[m[32m    .replace(/[^a-z0-9]+/g, "-")[m
+[32m+[m[32m    .replace(/^-+|-+$/g, "");[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction asRecord(value: unknown): Record<string, unknown> | null {[m
+[32m+[m[32m  if (value && typeof value === "object" && !Array.isArray(value)) {[m
+[32m+[m[32m    return value as Record<string, unknown>;[m
+[32m+[m[32m  }[m
+[32m+[m[32m  return null;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction readString(value: unknown): string {[m
+[32m+[m[32m  if (typeof value === "string") return value.trim();[m
+[32m+[m[32m  if (typeof value === "number") return String(value);[m
+[32m+[m[32m  return "";[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction readStringArray(value: unknown): string[] {[m
+[32m+[m[32m  if (typeof value === "string") {[m
+[32m+[m[32m    return value[m
+[32m+[m[32m      .split(/[,;/|+]/)[m
+[32m+[m[32m      .map((s) => s.trim())[m
+[32m+[m[32m      .filter(Boolean);[m
+[32m+[m[32m  }[m
+[32m+[m[32m  if (Array.isArray(value)) {[m
+[32m+[m[32m    const out: string[] = [];[m
+[32m+[m[32m    for (const entry of value) {[m
+[32m+[m[32m      if (typeof entry === "string" && entry.trim()) {[m
+[32m+[m[32m        out.push(entry.trim());[m
+[32m+[m[32m      } else {[m
+[32m+[m[32m        const rec = asRecord(entry);[m
+[32m+[m[32m        const label =[m
+[32m+[m[32m          readString(rec?.nome) ||[m
+[32m+[m[32m          readString(rec?.name) ||[m
+[32m+[m[32m          readString(rec?.descricao) ||[m
+[32m+[m[32m          readString(rec?.titulo);[m
+[32m+[m[32m        if (label) out.push(label);[m
+[32m+[m[32m      }[m
+[32m+[m[32m    }[m
+[32m+[m[32m    return out;[m
+[32m+[m[32m  }[m
+[32m+[m[32m  return [];[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction stripHtmlToPlainText(raw: string): string {[m
+[32m+[m[32m  return raw[m
+[32m+[m[32m    .replace(/<br\s*\/?>/gi, " ")[m
+[32m+[m[32m    .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, " ")[m
+[32m+[m[32m    .replace(/<[^>]+>/g, " ")[m
+[32m+[m[32m    .replace(/&nbsp;/gi, " ")[m
+[32m+[m[32m    .replace(/&amp;/gi, "&")[m
+[32m+[m[32m    .replace(/&lt;/gi, "<")[m
+[32m+[m[32m    .replace(/&gt;/gi, ">")[m
+[32m+[m[32m    .replace(/&quot;/gi, '"')[m
+[32m+[m[32m    .replace(/&#39;|&apos;/gi, "'")[m
+[32m+[m[32m    .replace(/\s+/g, " ")[m
+[32m+[m[32m    .trim();[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction extractTextBlocks(value: unknown): string[] {[m
+[32m+[m[32m  if (typeof value === "string") {[m
+[32m+[m[32m    const cleaned = stripHtmlToPlainText(value);[m
+[32m+[m[32m    return cleaned ? [cleaned] : [];[m
+[32m+[m[32m  }[m
+[32m+[m[32m  if (Array.isArray(value)) {[m
+[32m+[m[32m    const blocks: string[] = [];[m
+[32m+[m[32m    for (const entry of value) {[m
+[32m+[m[32m      blocks.push(...extractTextBlocks(entry));[m
+[32m+[m[32m    }[m
+[32m+[m[32m    return blocks;[m
+[32m+[m[32m  }[m
+[32m+[m[32m  const rec = asRecord(value);[m
+[32m+[m[32m  if (rec) {[m
+[32m+[m[32m    const directText =[m
+[32m+[m[32m      readString(rec.conteudo) ||[m
+[32m+[m[32m      readString(rec.texto) ||[m
+[32m+[m[32m      readString(rec.content) ||[m
+[32m+[m[32m      readString(rec.text) ||[m
+[32m+[m[32m      readString(rec.html) ||[m
+[32m+[m[32m      readString(rec.descricao);[m
+[32m+[m[32m    if (directText) {[m
+[32m+[m[32m      const cleaned = stripHtmlToPlainText(directText);[m
+[32m+[m[32m      return cleaned ? [cleaned] : [];[m
+[32m+[m[32m    }[m
+[32m+[m[32m  }[m
+[32m+[m[32m  return [];[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction extractSearchCandidateItems(payload: unknown): Record<string, unknown>[] {[m
+[32m+[m[32m  if (Array.isArray(payload)) {[m
+[32m+[m[32m    return payload.map(asRecord).filter((r): r is Record<string, unknown> => r !== null);[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  const root = asRecord(payload);[m
+[32m+[m[32m  if (!root) return [];[m
+[32m+[m
+[32m+[m[32m  const containers: unknown[] = [[m
+[32m+[m[32m    root.resultados,[m
+[32m+[m[32m    root.medicamentos,[m
+[32m+[m[32m    root.bulas,[m
+[32m+[m[32m    root.principios_ativos,[m
+[32m+[m[32m    root.principiosAtivos,[m
+[32m+[m[32m    root.items,[m
+[32m+[m[32m    root.results,[m
+[32m+[m[32m    root.data,[m
+[32m+[m[32m  ];[m
+[32m+[m
+[32m+[m[32m  const dataObj = asRecord(root.data);[m
+[32m+[m[32m  if (dataObj) {[m
+[32m+[m[32m    containers.push([m
+[32m+[m[32m      dataObj.resultados,[m
+[32m+[m[32m      dataObj.medicamentos,[m
+[32m+[m[32m      dataObj.bulas,[m
+[32m+[m[32m      dataObj.principios_ativos,[m
+[32m+[m[32m      dataObj.principiosAtivos,[m
+[32m+[m[32m      dataObj.items,[m
+[32m+[m[32m      dataObj.results[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  const collected: Record<string, unknown>[] = [];[m
+[32m+[m[32m  for (const container of containers) {[m
+[32m+[m[32m    if (Array.isArray(container)) {[m
+[32m+[m[32m      for (const item of container) {[m
+[32m+[m[32m        const rec = asRecord(item);[m
+[32m+[m[32m        if (rec) collected.push(rec);[m
+[32m+[m[32m      }[m
+[32m+[m[32m    }[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  return collected;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/**[m
+[32m+[m[32m * Searches Brazilian ANVISA medications/active ingredients via Prescri Public API.[m
+[32m+[m[32m * Rate-limit friendly: requires >= 3 characters and caches responses for 24h.[m
+[32m+[m[32m */[m
+[32m+[m[32mexport async function searchPrescriDrugs(query: string): Promise<DrugSuggestion[]> {[m
+[32m+[m[32m  const trimmed = query.trim();[m
+[32m+[m[32m  if (trimmed.length < 3) {[m
+[32m+[m[32m    return [];[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  const apiKey = getPrescriApiKey();[m
+[32m+[m[32m  if (!apiKey) {[m
+[32m+[m[32m    throw new PrescriApiError([m
+[32m+[m[32m      "ANVISA (BR) search requires PRESCRI_API_KEY to be configured on the server.",[m
+[32m+[m[32m      503,[m
+[32m+[m[32m      "MISSING_API_KEY"[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  const url = `${PRESCRI_BASE_URL}/busca?q=${encodeURIComponent(trimmed)}&limite=10`;[m
+[32m+[m[32m  const response = await fetch(url, {[m
+[32m+[m[32m    headers: {[m
+[32m+[m[32m      Accept: "application/json",[m
+[32m+[m[32m      "x-api-key": apiKey,[m
+[32m+[m[32m    },[m
+[32m+[m[32m    next: { revalidate: CACHE_TTL_SECONDS },[m
+[32m+[m[32m  });[m
+[32m+[m
+[32m+[m[32m  if (response.status === 429) {[m
+[32m+[m[32m    throw new PrescriApiError([m
+[32m+[m[32m      "Prescri ANVISA API rate limit reached. Please wait a moment and try again.",[m
+[32m+[m[32m      429,[m
+[32m+[m[32m      "RATE_LIMITED"[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  if (response.status === 401 || response.status === 403) {[m
+[32m+[m[32m    throw new PrescriApiError([m
+[32m+[m[32m      "Prescri API key was rejected. Check your PRESCRI_API_KEY configuration.",[m
+[32m+[m[32m      502,[m
+[32m+[m[32m      "UPSTREAM_ERROR"[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  if (!response.ok) {[m
+[32m+[m[32m    throw new PrescriApiError([m
+[32m+[m[32m      `Prescri API returned status ${response.status}.`,[m
+[32m+[m[32m      502,[m
+[32m+[m[32m      "UPSTREAM_ERROR"[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  const payload = (await response.json()) as unknown;[m
+[32m+[m[32m  const items = extractSearchCandidateItems(payload);[m
+[32m+[m
+[32m+[m[32m  const seenKeys = new Set<string>();[m
+[32m+[m[32m  const suggestions: DrugSuggestion[] = [];[m
+[32m+[m
+[32m+[m[32m  for (const item of items) {[m
+[32m+[m[32m    const itemType = readString(item.tipo).toLowerCase();[m
+[32m+[m[32m    const activeIngredients = readStringArray([m
+[32m+[m[32m      item.principio_ativo ??[m
+[32m+[m[32m        item.principioAtivo ??[m
+[32m+[m[32m        item.substancia ??[m
+[32m+[m[32m        item.substancias ??[m
+[32m+[m[32m        item.ativo[m
+[32m+[m[32m    );[m
+[32m+[m[32m    const rawTitle =[m
+[32m+[m[32m      readString(item.titulo) ||[m
+[32m+[m[32m      readString(item.nome) ||[m
+[32m+[m[32m      readString(item.name) ||[m
+[32m+[m[32m      readString(item.produto) ||[m
+[32m+[m[32m      readString(item.medicamento);[m
+[32m+[m[32m    const rawCommercial =[m
+[32m+[m[32m      readString(item.nome_comercial) ||[m
+[32m+[m[32m      readString(item.nomeComercial) ||[m
+[32m+[m[32m      (itemType !== "principio_ativo" ? rawTitle : "");[m
+[32m+[m
+[32m+[m[32m    const primaryRaw =[m
+[32m+[m[32m      itemType === "principio_ativo"[m
+[32m+[m[32m        ? rawTitle || activeIngredients[0][m
+[32m+[m[32m        : activeIngredients[0] || rawTitle;[m
+[32m+[m[32m    if (!primaryRaw) continue;[m
+[32m+[m
+[32m+[m[32m    const cleanName = normalizeDrugName(primaryRaw);[m
+[32m+[m[32m    if (!cleanName || cleanName.length < 2) continue;[m
+[32m+[m
+[32m+[m[32m    const normalizedName = cleanName.toLowerCase();[m
+[32m+[m[32m    const dedupeKey = foldDiacritics(normalizedName);[m
+[32m+[m
+[32m+[m[32m    const bulaObj = asRecord(item.bula);[m
+[32m+[m[32m    const slug =[m
+[32m+[m[32m      readString(item.slug) ||[m
+[32m+[m[32m      readString(item.bula_slug) ||[m
+[32m+[m[32m      readString(item.bulaSlug) ||[m
+[32m+[m[32m      readString(bulaObj?.slug) ||[m
+[32m+[m[32m      readString(item.url_slug) ||[m
+[32m+[m[32m      readString(item.id) ||[m
+[32m+[m[32m      slugifyPortuguese(cleanName);[m
+[32m+[m
+[32m+[m[32m    if (!slug || seenKeys.has(dedupeKey)) continue;[m
+[32m+[m[32m    seenKeys.add(dedupeKey);[m
+[32m+[m
+[32m+[m[32m    const displayName = toTitleCase(cleanName);[m
+[32m+[m[32m    const brandHint =[m
+[32m+[m[32m      rawCommercial &&[m
+[32m+[m[32m      foldDiacritics(rawCommercial).toLowerCase() !== dedupeKey[m
+[32m+[m[32m        ? toTitleCase(normalizeDrugName(rawCommercial))[m
+[32m+[m[32m        : undefined;[m
+[32m+[m
+[32m+[m[32m    suggestions.push({[m
+[32m+[m[32m      rxcui: "",[m
+[32m+[m[32m      slug,[m
+[32m+[m[32m      name: displayName,[m
+[32m+[m[32m      normalizedName,[m
+[32m+[m[32m      displayLabel: displayName,[m
+[32m+[m[32m      termType: itemType === "principio_ativo" ? "IN" : "ANVISA",[m
+[32m+[m[32m      subtitle: brandHint,[m
+[32m+[m[32m    });[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  const foldedQuery = foldDiacritics(trimmed).toLowerCase();[m
+[32m+[m[32m  suggestions.sort((a, b) => {[m
+[32m+[m[32m    const aKey = foldDiacritics(a.normalizedName);[m
+[32m+[m[32m    const bKey = foldDiacritics(b.normalizedName);[m
+[32m+[m[32m    const aExact = aKey === foldedQuery ? 0 : 1;[m
+[32m+[m[32m    const bExact = bKey === foldedQuery ? 0 : 1;[m
+[32m+[m[32m    if (aExact !== bExact) return aExact - bExact;[m
+[32m+[m
+[32m+[m[32m    const aStarts = aKey.startsWith(foldedQuery) ? 0 : 1;[m
+[32m+[m[32m    const bStarts = bKey.startsWith(foldedQuery) ? 0 : 1;[m
+[32m+[m[32m    if (aStarts !== bStarts) return aStarts - bStarts;[m
+[32m+[m
+[32m+[m[32m    const aTypeRank = a.termType === "IN" ? 0 : 1;[m
+[32m+[m[32m    const bTypeRank = b.termType === "IN" ? 0 : 1;[m
+[32m+[m[32m    if (aTypeRank !== bTypeRank) return aTypeRank - bTypeRank;[m
+[32m+[m
+[32m+[m[32m    if (aKey.length !== bKey.length) return aKey.length - bKey.length;[m
+[32m+[m[32m    return aKey.localeCompare(bKey);[m
+[32m+[m[32m  });[m
+[32m+[m
+[32m+[m[32m  return suggestions.slice(0, 8);[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction classifyPortugueseSectionKey(rawKey: string): LabelSectionKey | null {[m
+[32m+[m[32m  const folded = foldDiacritics(rawKey).toLowerCase();[m
+[32m+[m
+[32m+[m[32m  if ([m
+[32m+[m[32m    folded.includes("interac") ||[m
+[32m+[m[32m    folded.includes("medicamentosas")[m
+[32m+[m[32m  ) {[m
+[32m+[m[32m    return "drug_interactions";[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  if ([m
+[32m+[m[32m    folded.includes("contraindic") ||[m
+[32m+[m[32m    folded.includes("contra-indic") ||[m
+[32m+[m[32m    folded.includes("contra indic") ||[m
+[32m+[m[32m    folded.includes("quando_nao_usar") ||[m
+[32m+[m[32m    folded.includes("quando nao devo usar")[m
+[32m+[m[32m  ) {[m
+[32m+[m[32m    return "contraindications";[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  if ([m
+[32m+[m[32m    folded.includes("tarja") ||[m
+[32m+[m[32m    folded.includes("boxed_warning") ||[m
+[32m+[m[32m    folded.includes("aviso_importante") ||[m
+[32m+[m[32m    folded.includes("alerta_maximo")[m
+[32m+[m[32m  ) {[m
+[32m+[m[32m    return "boxed_warning";[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  if ([m
+[32m+[m[32m    folded.includes("advertenc") ||[m
+[32m+[m[32m    folded.includes("precauc") ||[m
+[32m+[m[32m    folded.includes("cuidados") ||[m
+[32m+[m[32m    folded.includes("o que devo saber") ||[m
+[32m+[m[32m    folded.includes("restric")[m
+[32m+[m[32m  ) {[m
+[32m+[m[32m    return "warnings";[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  return null;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction emptyLabelRecord([m
+[32m+[m[32m  drug: SelectedDrug,[m
+[32m+[m[32m  errorCode: DrugLabelRecord["errorCode"],[m
+[32m+[m[32m  errorMessage: string[m
+[32m+[m[32m): DrugLabelRecord {[m
+[32m+[m[32m  return {[m
+[32m+[m[32m    queryName: drug.name,[m
+[32m+[m[32m    rxcui: drug.rxcui,[m
+[32m+[m[32m    slug: drug.slug,[m
+[32m+[m[32m    found: false,[m
+[32m+[m[32m    errorCode,[m
+[32m+[m[32m    errorMessage,[m
+[32m+[m[32m    genericNames: [],[m
+[32m+[m[32m    brandNames: [],[m
+[32m+[m[32m    pharmClasses: [],[m
+[32m+[m[32m    setId: null,[m
+[32m+[m[32m    dailyMedUrl: null,[m
+[32m+[m[32m    hasBoxedWarning: false,[m
+[32m+[m[32m    boxedWarningText: null,[m
+[32m+[m[32m    sections: {[m
+[32m+[m[32m      drug_interactions: [],[m
+[32m+[m[32m      warnings: [],[m
+[32m+[m[32m      contraindications: [],[m
+[32m+[m[32m      boxed_warning: [],[m
+[32m+[m[32m    },[m
+[32m+[m[32m  };[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32masync function requestBulaBySlug([m
+[32m+[m[32m  slug: string,[m
+[32m+[m[32m  apiKey: string[m
+[32m+[m[32m): Promise<{ status: number; data: unknown | null }> {[m
+[32m+[m[32m  const url = `${PRESCRI_BASE_URL}/bulas/${encodeURIComponent(slug)}`;[m
+[32m+[m[32m  const response = await fetch(url, {[m
+[32m+[m[32m    headers: {[m
+[32m+[m[32m      Accept: "application/json",[m
+[32m+[m[32m      "x-api-key": apiKey,[m
+[32m+[m[32m    },[m
+[32m+[m[32m    next: { revalidate: CACHE_TTL_SECONDS },[m
+[32m+[m[32m  });[m
+[32m+[m
+[32m+[m[32m  if (response.status === 404) {[m
+[32m+[m[32m    return { status: 404, data: null };[m
+[32m+[m[32m  }[m
+[32m+[m[32m  if (response.status === 429) {[m
+[32m+[m[32m    return { status: 429, data: null };[m
+[32m+[m[32m  }[m
+[32m+[m[32m  if (!response.ok) {[m
+[32m+[m[32m    return { status: response.status, data: null };[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  return { status: 200, data: (await response.json()) as unknown };[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction parseBulaSections(bula: Record<string, unknown>): DrugLabelRecord["sections"] {[m
+[32m+[m[32m  const sections: DrugLabelRecord["sections"] = {[m
+[32m+[m[32m    drug_interactions: [],[m
+[32m+[m[32m    warnings: [],[m
+[32m+[m[32m    contraindications: [],[m
+[32m+[m[32m    boxed_warning: [],[m
+[32m+[m[32m  };[m
+[32m+[m
+[32m+[m[32m  const addToBucket = (bucket: LabelSectionKey | null, value: unknown) => {[m
+[32m+[m[32m    if (!bucket) return;[m
+[32m+[m[32m    const blocks = extractTextBlocks(value);[m
+[32m+[m[32m    for (const block of blocks) {[m
+[32m+[m[32m      if (block && !sections[bucket].includes(block)) {[m
+[32m+[m[32m        sections[bucket].push(block);[m
+[32m+[m[32m      }[m
+[32m+[m[32m    }[m
+[32m+[m[32m  };[m
+[32m+[m
+[32m+[m[32m  const rawSecoes = bula.secoes ?? bula.sections ?? bula.conteudo;[m
+[32m+[m
+[32m+[m[32m  // Case 1: sections returned as an array of objects[m
+[32m+[m[32m  if (Array.isArray(rawSecoes)) {[m
+[32m+[m[32m    for (const entry of rawSecoes) {[m
+[32m+[m[32m      const rec = asRecord(entry);[m
+[32m+[m[32m      if (!rec) continue;[m
+[32m+[m[32m      const keyOrTitle =[m
+[32m+[m[32m        readString(rec.codigo) ||[m
+[32m+[m[32m        readString(rec.chave) ||[m
+[32m+[m[32m        readString(rec.key) ||[m
+[32m+[m[32m        readString(rec.tipo) ||[m
+[32m+[m[32m        readString(rec.secao) ||[m
+[32m+[m[32m        readString(rec.titulo) ||[m
+[32m+[m[32m        readString(rec.title) ||[m
+[32m+[m[32m        readString(rec.nome);[m
+[32m+[m[32m      const bucket = classifyPortugueseSectionKey(keyOrTitle);[m
+[32m+[m[32m      addToBucket(bucket, rec);[m
+[32m+[m[32m    }[m
+[32m+[m[32m  } else {[m
+[32m+[m[32m    // Case 2: sections returned as an object map[m
+[32m+[m[32m    const secoesObj = asRecord(rawSecoes);[m
+[32m+[m[32m    if (secoesObj) {[m
+[32m+[m[32m      for (const [key, value] of Object.entries(secoesObj)) {[m
+[32m+[m[32m        const bucket = classifyPortugueseSectionKey(key);[m
+[32m+[m[32m        addToBucket(bucket, value);[m
+[32m+[m[32m      }[m
+[32m+[m[32m    }[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  // Case 3: top-level section keys directly on the bula object[m
+[32m+[m[32m  for (const [key, value] of Object.entries(bula)) {[m
+[32m+[m[32m    if (key === "secoes" || key === "sections" || key === "conteudo") continue;[m
+[32m+[m[32m    const bucket = classifyPortugueseSectionKey(key);[m
+[32m+[m[32m    addToBucket(bucket, value);[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  return sections;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/**[m
+[32m+[m[32m * Fetches a structured ANVISA bula from Prescri API for a selected Brazilian medication.[m
+[32m+[m[32m * Falls back to `/busca` slug resolution if the provided slug is missing or returns 404.[m
+[32m+[m[32m */[m
+[32m+[m[32mexport async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRecord> {[m
+[32m+[m[32m  const apiKey = getPrescriApiKey();[m
+[32m+[m[32m  if (!apiKey) {[m
+[32m+[m[32m    return emptyLabelRecord([m
+[32m+[m[32m      drug,[m
+[32m+[m[32m      "MISSING_API_KEY",[m
+[32m+[m[32m      "ANVISA (BR) label checks require PRESCRI_API_KEY to be configured on the server."[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  let resolvedSlug = drug.slug?.trim() || slugifyPortuguese(drug.normalizedName || drug.name);[m
+[32m+[m[32m  let payload: unknown | null = null;[m
+[32m+[m[32m  let lastStatus = 404;[m
+[32m+[m
+[32m+[m[32m  try {[m
+[32m+[m[32m    if (resolvedSlug) {[m
+[32m+[m[32m      const initial = await requestBulaBySlug(resolvedSlug, apiKey);[m
+[32m+[m[32m      lastStatus = initial.status;[m
+[32m+[m[32m      payload = initial.data;[m
+[32m+[m
+[32m+[m[32m      if (initial.status === 429) {[m
+[32m+[m[32m        return emptyLabelRecord([m
+[32m+[m[32m          drug,[m
+[32m+[m[32m          "RATE_LIMITED",[m
+[32m+[m[32m          "Temporary Prescri ANVISA API rate limit reached. Try again shortly."[m
+[32m+[m[32m        );[m
+[32m+[m[32m      }[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    // Fallback: resolve canonical slug via /busca if direct slug lookup returned 404[m
+[32m+[m[32m    if (!payload && lastStatus === 404) {[m
+[32m+[m[32m      const candidates = await searchPrescriDrugs(drug.name || drug.normalizedName);[m
+[32m+[m[32m      const fallbackSlug = candidates[0]?.slug;[m
+[32m+[m[32m      if (fallbackSlug && fallbackSlug !== resolvedSlug) {[m
+[32m+[m[32m        resolvedSlug = fallbackSlug;[m
+[32m+[m[32m        const retry = await requestBulaBySlug(resolvedSlug, apiKey);[m
+[32m+[m[32m        lastStatus = retry.status;[m
+[32m+[m[32m        payload = retry.data;[m
+[32m+[m
+[32m+[m[32m        if (retry.status === 429) {[m
+[32m+[m[32m          return emptyLabelRecord([m
+[32m+[m[32m            drug,[m
+[32m+[m[32m            "RATE_LIMITED",[m
+[32m+[m[32m            "Temporary Prescri ANVISA API rate limit reached. Try again shortly."[m
+[32m+[m[32m          );[m
+[32m+[m[32m        }[m
+[32m+[m[32m      }[m
+[32m+[m[32m    }[m
+[32m+[m[32m  } catch (error) {[m
+[32m+[m[32m    if (error instanceof PrescriApiError) {[m
+[32m+[m[32m      return emptyLabelRecord(drug, error.code, error.message);[m
+[32m+[m[32m    }[m
+[32m+[m[32m    return emptyLabelRecord([m
+[32m+[m[32m      drug,[m
+[32m+[m[32m      "UPSTREAM_ERROR",[m
+[32m+[m[32m      `Unable to retrieve the ANVISA bula for ${drug.name} from Prescri right now.`[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  if (!payload) {[m
+[32m+[m[32m    const isUpstream = lastStatus >= 500 || lastStatus === 401 || lastStatus === 403;[m
+[32m+[m[32m    return emptyLabelRecord([m
+[32m+[m[32m      drug,[m
+[32m+[m[32m      isUpstream ? "UPSTREAM_ERROR" : "NOT_FOUND",[m
+[32m+[m[32m      isUpstream[m
+[32m+[m[32m        ? `Prescri ANVISA API error (HTTP ${lastStatus}) while querying ${drug.name}.`[m
+[32m+[m[32m        : `No structured ANVISA bula found for "${drug.name}".`[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  const root = asRecord(payload);[m
+[32m+[m[32m  const bula =[m
+[32m+[m[32m    asRecord(root?.dados) ??[m
+[32m+[m[32m    asRecord(root?.bula) ??[m
+[32m+[m[32m    asRecord(root?.data) ??[m
+[32m+[m[32m    root;[m
+[32m+[m[32m  if (!bula) {[m
+[32m+[m[32m    return emptyLabelRecord([m
+[32m+[m[32m      drug,[m
+[32m+[m[32m      "NOT_FOUND",[m
+[32m+[m[32m      `Unexpected empty bula response for "${drug.name}".`[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  const sections = parseBulaSections(bula);[m
+[32m+[m
+[32m+[m[32m  const principioObj = asRecord(bula.principio);[m
+[32m+[m[32m  const bulaFonteObj = asRecord(bula.bula_fonte);[m
+[32m+[m
+[32m+[m[32m  const genericNames = readStringArray([m
+[32m+[m[32m    principioObj?.nome ??[m
+[32m+[m[32m      bula.principio_ativo ??[m
+[32m+[m[32m      bula.principioAtivo ??[m
+[32m+[m[32m      bula.substancia ??[m
+[32m+[m[32m      bula.substancias ??[m
+[32m+[m[32m      bula.ativo[m
+[32m+[m[32m  );[m
+[32m+[m[32m  if (genericNames.length === 0) {[m
+[32m+[m[32m    genericNames.push(drug.name);[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  const brandNames = readStringArray([m
+[32m+[m[32m    bulaFonteObj?.medicamento_nome ??[m
+[32m+[m[32m      bula.nome ??[m
+[32m+[m[32m      bula.nome_comercial ??[m
+[32m+[m[32m      bula.nomeComercial ??[m
+[32m+[m[32m      bula.produto ??[m
+[32m+[m[32m      bula.medicamento[m
+[32m+[m[32m  );[m
+[32m+[m
+[32m+[m[32m  const rawClasses = readStringArray([m
+[32m+[m[32m    bula.classe_terapeutica ??[m
+[32m+[m[32m      bula.classeTerapeutica ??[m
+[32m+[m[32m      bula.grupo_farmacologico ??[m
+[32m+[m[32m      bula.grupoFarmacologico ??[m
+[32m+[m[32m      bula.classes ??[m
+[32m+[m[32m      bula.categoria[m
+[32m+[m[32m  );[m
+[32m+[m
+[32m+[m[32m  const inferredClasses = inferPortuguesePharmClasses([[m
+[32m+[m[32m    drug.name,[m
+[32m+[m[32m    drug.normalizedName,[m
+[32m+[m[32m    ...genericNames,[m
+[32m+[m[32m  ]);[m
+[32m+[m
+[32m+[m[32m  const pharmClasses = extractPharmClasses([...rawClasses, ...inferredClasses]);[m
+[32m+[m
+[32m+[m[32m  const manufacturer =[m
+[32m+[m[32m    readString(bula.laboratorio) ||[m
+[32m+[m[32m    readString(bula.empresa) ||[m
+[32m+[m[32m    readString(bula.fabricante) ||[m
+[32m+[m[32m    undefined;[m
+[32m+[m
+[32m+[m[32m  const effectiveTime =[m
+[32m+[m[32m    readString(bulaFonteObj?.data_publicacao) ||[m
+[32m+[m[32m    readString(bula.data_atualizacao) ||[m
+[32m+[m[32m    readString(bula.dataAtualizacao) ||[m
+[32m+[m[32m    readString(bula.data_publicacao) ||[m
+[32m+[m[32m    readString(bula.atualizado_em) ||[m
+[32m+[m[32m    readString(bula.updated_at) ||[m
+[32m+[m[32m    undefined;[m
+[32m+[m
+[32m+[m[32m  const bulaUrl =[m
+[32m+[m[32m    readString(root?.url) ||[m
+[32m+[m[32m    readString(bula.url) ||[m
+[32m+[m[32m    readString(bula.bula_url) ||[m
+[32m+[m[32m    readString(bula.bulaUrl) ||[m
+[32m+[m[32m    readString(bula.link) ||[m
+[32m+[m[32m    (resolvedSlug ? `https://remedios.prescri.com.br/bula/${encodeURIComponent(resolvedSlug)}` : null);[m
+[32m+[m
+[32m+[m[32m  return {[m
+[32m+[m[32m    queryName: drug.name,[m
+[32m+[m[32m    rxcui: drug.rxcui,[m
+[32m+[m[32m    slug: resolvedSlug,[m
+[32m+[m[32m    found: true,[m
+[32m+[m[32m    genericNames,[m
+[32m+[m[32m    brandNames,[m
+[32m+[m[32m    pharmClasses,[m
+[32m+[m[32m    setId: resolvedSlug || null,[m
+[32m+[m[32m    dailyMedUrl: bulaUrl,[m
+[32m+[m[32m    manufacturer,[m
+[32m+[m[32m    effectiveTime,[m
+[32m+[m[32m    hasBoxedWarning: sections.boxed_warning.length > 0,[m
+[32m+[m[32m    boxedWarningText:[m
+[32m+[m[32m      sections.boxed_warning.length > 0 ? sections.boxed_warning.join(" ") : null,[m
+[32m+[m[32m    sections,[m
+[32m+[m[32m  };[m
+[32m+[m[32m}[m

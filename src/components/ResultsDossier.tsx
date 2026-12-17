@@ -64,6 +64,15 @@ function PairStatusBadge({
       );
     }
 
+    if (pair.matchType === "shared_risk") {
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-sm border border-orange-300/90 bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-900">
+          <span className="h-1.5 w-1.5 rounded-full bg-orange-600" />
+          {t.badges.sharedRisk}
+        </span>
+      );
+    }
+
     return (
       <span className="inline-flex items-center gap-1.5 rounded-sm border border-slate-300/90 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
         <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
@@ -243,9 +252,11 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                   ? "border-crimson-border"
                   : pair.matchType === "class"
                     ? "border-amber-border"
-                    : pair.matchType === "cross_sensitivity"
-                      ? "border-slate-300/80"
-                      : "border-border"
+                    : pair.matchType === "shared_risk"
+                      ? "border-orange-300/80"
+                      : pair.matchType === "cross_sensitivity"
+                        ? "border-slate-300/80"
+                        : "border-border"
               }`}
             >
               <header className="flex flex-col gap-2 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
@@ -276,6 +287,110 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                     {pair.matches.map((match, idx) => {
                       const matchKey = `${report.checkedAt}-${pair.pairId}-${match.matchType}-${idx}`;
                       const isExpanded = Boolean(expandedSections[matchKey]);
+
+                      if (
+                        match.matchType === "shared_risk" &&
+                        match.sharedRiskEvidence
+                      ) {
+                        const evidenceList = [
+                          {
+                            side: "A",
+                            item: match.sharedRiskEvidence.drugA,
+                          },
+                          {
+                            side: "B",
+                            item: match.sharedRiskEvidence.drugB,
+                          },
+                        ];
+
+                        return (
+                          <div
+                            key={matchKey}
+                            className={idx === 0 ? "pb-4" : "py-4 last:pb-0"}
+                          >
+                            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+                              <span className="rounded-xs border border-orange-300/90 bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium text-orange-900">
+                                {t.badges.sharedRiskTag}
+                              </span>
+                              <span className="font-semibold text-ink">
+                                {match.riskLabel}
+                              </span>
+                            </div>
+
+                            <p className="mb-3 max-w-[68ch] text-xs leading-relaxed text-orange-950/80">
+                              {t.sharedRiskNote}
+                            </p>
+
+                            <div className="grid gap-3 md:grid-cols-2">
+                              {evidenceList.map(({ side, item }) => {
+                                const sideKey = `${matchKey}-${side}`;
+                                const sideExpanded = Boolean(
+                                  expandedSections[sideKey]
+                                );
+
+                                return (
+                                  <div
+                                    key={sideKey}
+                                    className="rounded-sm border border-orange-200/90 bg-paper/50 p-3.5"
+                                  >
+                                    <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
+                                      <span className="font-semibold text-accent">
+                                        {item.drugName}
+                                      </span>
+                                      <span className="rounded-xs border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                                        {t.sections[item.section] ??
+                                          item.sectionLabel}
+                                      </span>
+                                    </div>
+
+                                    {sideExpanded ? (
+                                      <div className="max-h-64 overflow-y-auto rounded-sm border border-border bg-surface px-3 py-2.5">
+                                        <p className="font-serif text-[14.5px] leading-[1.65] text-ink/90">
+                                          <HighlightedExcerpt
+                                            text={item.fullSectionText}
+                                            terms={item.matchedTerms}
+                                          />
+                                        </p>
+                                      </div>
+                                    ) : (
+                                      <blockquote className="border-l-2 border-orange-300 pl-3 font-serif text-[14.5px] leading-[1.65] text-ink/90">
+                                        <HighlightedExcerpt
+                                          text={item.excerpt}
+                                          terms={item.matchedTerms}
+                                        />
+                                      </blockquote>
+                                    )}
+
+                                    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                                      <button
+                                        type="button"
+                                        aria-expanded={sideExpanded}
+                                        onClick={() => toggleSection(sideKey)}
+                                        className="font-medium text-accent underline decoration-accent/35 underline-offset-2 transition-colors hover:decoration-accent"
+                                      >
+                                        {sideExpanded
+                                          ? t.collapseSection
+                                          : t.showFullSection}
+                                      </button>
+
+                                      {sideExpanded && item.dailyMedUrl && (
+                                        <a
+                                          href={item.dailyMedUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
+                                        >
+                                          {t.viewOfficialLabel}
+                                        </a>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      }
 
                       return (
                         <div

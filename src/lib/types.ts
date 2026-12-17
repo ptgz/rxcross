@@ -21,15 +21,28 @@ export type LabelSectionKey =
   | "drug_interactions"
   | "warnings"
   | "contraindications"
-  | "boxed_warning";
+  | "boxed_warning"
+  | "adverse_reactions";
 
 export type SectionCategory = "interaction" | "contraindication" | "warning";
 
-export type ExcerptMatchType = "direct" | "class" | "cross_sensitivity";
+export type SharedRiskId =
+  | "qt_prolongation"
+  | "serotonin_syndrome"
+  | "cns_depression"
+  | "hyperkalemia"
+  | "bleeding_risk";
+
+export type ExcerptMatchType =
+  | "direct"
+  | "class"
+  | "shared_risk"
+  | "cross_sensitivity";
 export type PairMatchType =
   | "direct"
   | "class"
   | "both"
+  | "shared_risk"
   | "cross_sensitivity"
   | "none";
 
@@ -54,7 +67,20 @@ export interface DrugLabelRecord {
     warnings: string[];
     contraindications: string[];
     boxed_warning: string[];
+    adverse_reactions?: string[];
   };
+}
+
+export interface SharedRiskDrugEvidence {
+  drugName: string;
+  section: LabelSectionKey;
+  sectionCategory: SectionCategory;
+  sectionLabel: string;
+  excerpt: string;
+  fullSectionText: string;
+  matchedTerms: string[];
+  primaryMatchedTerm: string;
+  dailyMedUrl: string | null;
 }
 
 export interface LabelExcerptMatch {
@@ -62,6 +88,12 @@ export interface LabelExcerptMatch {
   targetDrugName: string;
   matchType: ExcerptMatchType;
   matchedClass?: string;
+  riskId?: SharedRiskId;
+  riskLabel?: string;
+  sharedRiskEvidence?: {
+    drugA: SharedRiskDrugEvidence;
+    drugB: SharedRiskDrugEvidence;
+  };
   primaryMatchedTerm: string;
   section: LabelSectionKey;
   sectionCategory: SectionCategory;
@@ -109,6 +141,7 @@ export interface CheckInteractionsResponse {
     pairsWithMentions: number;
     directMentionPairs: number;
     classMentionPairs: number;
+    sharedRiskPairs: number;
     crossSensitivityPairs: number;
     drugsWithBoxedWarning: number;
     drugsNotFound: number;

@@ -20,6 +20,7 @@ interface OpenFdaLabelResult {
   warnings_and_cautions?: string[];
   contraindications?: string[];
   boxed_warning?: string[];
+  adverse_reactions?: string[];
 }
 
 interface OpenFdaResponse {
@@ -199,6 +200,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
   ];
   const contraindications = cleanTextArray(matchedResult.contraindications);
   const boxedWarning = cleanTextArray(matchedResult.boxed_warning);
+  const adverseReactions = cleanTextArray(matchedResult.adverse_reactions);
   const setId = matchedResult.set_id?.trim() || null;
   const dailyMedUrl = setId
     ? `https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=${encodeURIComponent(setId)}`
@@ -222,6 +224,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       warnings,
       contraindications,
       boxed_warning: boxedWarning,
+      adverse_reactions: adverseReactions,
     },
   };
 }

@@ -60,13 +60,16 @@ export interface TranslationDictionary {
     badges: {
       directMention: string;
       classMention: string;
+      sharedRisk: string;
       crossSensitivity: string;
       incompleteData: string;
       noMention: string;
       directTag: string;
       classTag: string;
+      sharedRiskTag: string;
       crossSensitivityTag: string;
     };
+    sharedRiskNote: string;
     crossSensitivityNote: string;
     directMatchIn: string;
     directMatchLabelMentioning: string;
@@ -175,13 +178,17 @@ export const translations: Record<Region, TranslationDictionary> = {
       badges: {
         directMention: "Direct mention",
         classMention: "Class-level mention",
+        sharedRisk: "Shared additive risk",
         crossSensitivity: "Cross-sensitivity / history",
         incompleteData: "Incomplete openFDA data",
         noMention: "No interaction mentioned",
         directTag: "Direct",
         classTag: "Class",
+        sharedRiskTag: "Shared additive risk",
         crossSensitivityTag: "Cross-sensitivity / history",
       },
+      sharedRiskNote:
+        "Both labels independently warn about this same risk mechanism — neither explicitly names the other drug.",
       crossSensitivityNote:
         "Mentioned in contraindications/warnings as a possible allergy or prior reaction — not necessarily a co-administration interaction.",
       directMatchIn: "In",
@@ -195,6 +202,7 @@ export const translations: Record<Region, TranslationDictionary> = {
         contraindications: "Contraindications",
         warnings: "Warnings & Precautions",
         boxed_warning: "Boxed Warning",
+        adverse_reactions: "Adverse Reactions",
       },
       showFullSection: "Show full section",
       collapseSection: "Collapse section",
@@ -307,13 +315,17 @@ export const translations: Record<Region, TranslationDictionary> = {
       badges: {
         directMention: "Menção direta",
         classMention: "Menção por classe",
+        sharedRisk: "Risco aditivo compartilhado",
         crossSensitivity: "Sensibilidade cruzada / histórico",
         incompleteData: "Dados incompletos da ANVISA",
         noMention: "Nenhuma interação mencionada",
         directTag: "Direta",
         classTag: "Classe",
+        sharedRiskTag: "Risco aditivo compartilhado",
         crossSensitivityTag: "Sensibilidade cruzada / histórico",
       },
+      sharedRiskNote:
+        "Ambas as bulas alertam independentemente para este mesmo risco — nenhuma cita diretamente o outro medicamento.",
       crossSensitivityNote:
         "Mencionado em contraindicações/advertências como possível alergia ou reação prévia — não necessariamente uma interação de uso simultâneo.",
       directMatchIn: "Na bula de",
@@ -327,6 +339,7 @@ export const translations: Record<Region, TranslationDictionary> = {
         contraindications: "Contraindicações",
         warnings: "Advertências e Precauções",
         boxed_warning: "Alerta em Destaque",
+        adverse_reactions: "Reações Adversas",
       },
       showFullSection: "Mostrar seção completa",
       collapseSection: "Ocultar seção",

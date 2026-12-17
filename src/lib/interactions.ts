@@ -1,5 +1,10 @@
 import { foldDiacritics, getClassSearchTermGroups } from "./pharm-classes";
 import { stripSaltSuffix } from "./rxnorm";
+import {
+  getSharedRiskLabel,
+  getSharedRiskPatterns,
+  SHARED_RISK_PROFILES,
+} from "./shared-risks";
 import type {
   CheckInteractionsResponse,
   DrugLabelRecord,
@@ -11,6 +16,7 @@ import type {
   Region,
   SectionCategory,
   SelectedDrug,
+  SharedRiskDrugEvidence,
 } from "./types";
 
 const SECTION_LABELS: Record<LabelSectionKey, string> = {
@@ -18,6 +24,7 @@ const SECTION_LABELS: Record<LabelSectionKey, string> = {
   contraindications: "Contraindications",
   warnings: "Warnings & Precautions",
   boxed_warning: "Boxed Warning",
+  adverse_reactions: "Adverse Reactions",
 };
 
 const SECTION_CATEGORIES: Record<LabelSectionKey, SectionCategory> = {
@@ -25,6 +32,7 @@ const SECTION_CATEGORIES: Record<LabelSectionKey, SectionCategory> = {
   contraindications: "contraindication",
   warnings: "warning",
   boxed_warning: "warning",
+  adverse_reactions: "warning",
 };
 
 const SECTION_CATEGORY_RANK: Record<SectionCategory, number> = {
@@ -36,8 +44,15 @@ const SECTION_CATEGORY_RANK: Record<SectionCategory, number> = {
 const EXCERPT_MATCH_TYPE_RANK: Record<ExcerptMatchType, number> = {
   direct: 0,
   class: 1,
-  cross_sensitivity: 2,
+  shared_risk: 2,
+  cross_sensitivity: 3,
 };
+
+function getMatchSortGroup(match: LabelExcerptMatch): number {
+  if (match.matchType === "direct" || match.matchType === "class") return 0;
+  if (match.matchType === "shared_risk") return 1;
+  return 2;
+}
 
 const CROSS_SENSITIVITY_WINDOW_CHARS = 160;
 
@@ -86,6 +101,11 @@ const SEARCHABLE_SECTIONS: LabelSectionKey[] = [
   "contraindications",
   "warnings",
   "boxed_warning",
+];
+
+const SHARED_RISK_SECTIONS: LabelSectionKey[] = [
+  ...SEARCHABLE_SECTIONS,
+  "adverse_reactions",
 ];
 
 const MAX_FULL_SECTION_CHARS = 12000;
@@ -385,7 +405,7 @@ function findDirectionalMatches(
   const classMatches: LabelExcerptMatch[] = [];
 
   for (const section of SEARCHABLE_SECTIONS) {
-    const blocks = sourceLabel.sections[section];
+    const blocks = sourceLabel.sections[section] ?? [];
     if (!blocks.length) continue;
 
     const combinedText = blocks.join(" ");
@@ -452,6 +472,172 @@ function findDirectionalMatches(
   return [...directMatches, ...classMatches.slice(0, 3)];
 }
 
+function buildSharedRiskRegex(patterns: string[]): RegExp {
+  return new RegExp(
+    `(?<![a-z0-9])(${patterns.join("|")})(?![a-z0-9])`,
+    "gi"
+  );
+}
+
+/**
+ * Finds the first readable excerpt in a drug's safety sections matching a shared-risk regex.
+ */
+function findDrugRiskEvidence(
+  drug: SelectedDrug,
+  label: DrugLabelRecord,
+  patterns: string[]
+): SharedRiskDrugEvidence | null {
+  if (!label.found || patterns.length === 0) return null;
+
+  for (const section of SHARED_RISK_SECTIONS) {
+    const blocks = label.sections[section] ?? [];
+    if (!blocks.length) continue;
+
+    const combinedText = blocks.join(" ");
+    const { folded, indexMap } = buildFoldedIndex(combinedText);
+    const regex = buildSharedRiskRegex(patterns);
+    const match = regex.exec(folded);
+    if (!match) continue;
+
+    const origStart = indexMap[match.index];
+    const origEnd = indexMap[match.index + match[0].length - 1] + 1;
+    const primaryMatchedTerm = combinedText.slice(origStart, origEnd);
+
+    const windowBefore = 170;
+    const windowAfter = 260;
+
+    let start = Math.max(0, origStart - windowBefore);
+    let end = Math.min(combinedText.length, origEnd + windowAfter);
+
+    if (start > 0) {
+      const sentenceStart = combinedText.lastIndexOf(". ", origStart);
+      if (
+        sentenceStart !== -1 &&
+        sentenceStart >= start - 40 &&
+        sentenceStart < origStart - 10
+      ) {
+        start = sentenceStart + 2;
+      } else {
+        const nextSpace = combinedText.indexOf(" ", start);
+        if (nextSpace !== -1 && nextSpace < origStart) {
+          start = nextSpace + 1;
+        }
+      }
+    }
+
+    if (end < combinedText.length) {
+      const sentenceEnd = combinedText.indexOf(". ", origEnd);
+      if (sentenceEnd !== -1 && sentenceEnd <= end + 60) {
+        end = sentenceEnd + 1;
+      } else {
+        const prevSpace = combinedText.lastIndexOf(" ", end);
+        if (prevSpace > origEnd) {
+          end = prevSpace;
+        }
+      }
+    }
+
+    const prefix = start > 0 ? "…" : "";
+    const suffix = end < combinedText.length ? "…" : "";
+    const snippet = `${prefix}${combinedText.slice(start, end).trim()}${suffix}`;
+
+    const snippetFolded = buildFoldedIndex(snippet);
+    const snippetTerms = new Set<string>();
+    const snippetRegex = buildSharedRiskRegex(patterns);
+    let innerMatch: RegExpExecArray | null;
+    while ((innerMatch = snippetRegex.exec(snippetFolded.folded)) !== null) {
+      const sStart = snippetFolded.indexMap[innerMatch.index];
+      const sEnd =
+        snippetFolded.indexMap[innerMatch.index + innerMatch[0].length - 1] + 1;
+      snippetTerms.add(snippet.slice(sStart, sEnd).toLowerCase());
+    }
+
+    return {
+      drugName: drug.name,
+      section,
+      sectionCategory: SECTION_CATEGORIES[section],
+      sectionLabel: SECTION_LABELS[section],
+      excerpt: snippet,
+      fullSectionText: capSectionText(combinedText),
+      matchedTerms: Array.from(snippetTerms),
+      primaryMatchedTerm,
+      dailyMedUrl: label.dailyMedUrl,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Tier 3: Detects additive pharmacodynamic risks where both drugs independently
+ * warn about the same risk mechanism even when neither label names the other.
+ */
+function findSharedRiskMatches(
+  drugA: SelectedDrug,
+  labelA: DrugLabelRecord,
+  drugB: SelectedDrug,
+  labelB: DrugLabelRecord,
+  existingMatches: LabelExcerptMatch[],
+  region: Region = "us"
+): LabelExcerptMatch[] {
+  if (!labelA.found || !labelB.found) return [];
+
+  const directOrClassMatches = existingMatches.filter(
+    (m) => m.matchType === "direct" || m.matchType === "class"
+  );
+
+  const sharedMatches: LabelExcerptMatch[] = [];
+
+  for (const profile of SHARED_RISK_PROFILES) {
+    const patterns = getSharedRiskPatterns(profile, region);
+    if (patterns.length === 0) continue;
+
+    // Avoid duplicate spam when a direct or class match already covers the exact same risk
+    const alreadyCovered = directOrClassMatches.some((m) => {
+      const checkRegex = buildSharedRiskRegex(patterns);
+      return checkRegex.test(foldDiacritics(m.excerpt).toLowerCase());
+    });
+    if (alreadyCovered) continue;
+
+    const evidenceA = findDrugRiskEvidence(drugA, labelA, patterns);
+    if (!evidenceA) continue;
+
+    const evidenceB = findDrugRiskEvidence(drugB, labelB, patterns);
+    if (!evidenceB) continue;
+
+    const riskLabel = getSharedRiskLabel(profile, region);
+    const primaryEvidence =
+      SECTION_CATEGORY_RANK[evidenceA.sectionCategory] <=
+      SECTION_CATEGORY_RANK[evidenceB.sectionCategory]
+        ? evidenceA
+        : evidenceB;
+
+    sharedMatches.push({
+      sourceDrugName: drugA.name,
+      targetDrugName: drugB.name,
+      matchType: "shared_risk",
+      riskId: profile.id,
+      riskLabel,
+      sharedRiskEvidence: {
+        drugA: evidenceA,
+        drugB: evidenceB,
+      },
+      primaryMatchedTerm: primaryEvidence.primaryMatchedTerm,
+      section: primaryEvidence.section,
+      sectionCategory: primaryEvidence.sectionCategory,
+      sectionLabel: primaryEvidence.sectionLabel,
+      excerpt: primaryEvidence.excerpt,
+      fullSectionText: primaryEvidence.fullSectionText,
+      matchedTerms: Array.from(
+        new Set([...evidenceA.matchedTerms, ...evidenceB.matchedTerms])
+      ),
+      sourceDailyMedUrl: primaryEvidence.dailyMedUrl,
+    });
+  }
+
+  return sharedMatches;
+}
+
 function trimBoxedWarning(text: string | null): string | null {
   if (!text) return null;
   const cleaned = text.replace(/^WARNING:\s*/i, "").trim();
@@ -466,6 +652,7 @@ function trimBoxedWarning(text: string | null): string | null {
 function resolvePairMatchType(matches: LabelExcerptMatch[]): PairMatchType {
   const hasDirect = matches.some((m) => m.matchType === "direct");
   const hasClass = matches.some((m) => m.matchType === "class");
+  const hasSharedRisk = matches.some((m) => m.matchType === "shared_risk");
   const hasCrossSensitivity = matches.some(
     (m) => m.matchType === "cross_sensitivity"
   );
@@ -473,6 +660,7 @@ function resolvePairMatchType(matches: LabelExcerptMatch[]): PairMatchType {
   if (hasDirect && hasClass) return "both";
   if (hasDirect) return "direct";
   if (hasClass) return "class";
+  if (hasSharedRisk) return "shared_risk";
   if (hasCrossSensitivity) return "cross_sensitivity";
   return "none";
 }
@@ -505,16 +693,29 @@ export function buildInteractionReport(
         labelA,
         region
       );
-      const allMatches = [...matchesAtoB, ...matchesBtoA].sort((a, b) => {
-        const sectionDiff =
-          SECTION_CATEGORY_RANK[a.sectionCategory] -
-          SECTION_CATEGORY_RANK[b.sectionCategory];
-        if (sectionDiff !== 0) return sectionDiff;
-        return (
-          EXCERPT_MATCH_TYPE_RANK[a.matchType] -
-          EXCERPT_MATCH_TYPE_RANK[b.matchType]
-        );
-      });
+      const directionalMatches = [...matchesAtoB, ...matchesBtoA];
+      const sharedRiskMatches = findSharedRiskMatches(
+        drugA,
+        labelA,
+        drugB,
+        labelB,
+        directionalMatches,
+        region
+      );
+      const allMatches = [...directionalMatches, ...sharedRiskMatches].sort(
+        (a, b) => {
+          const groupDiff = getMatchSortGroup(a) - getMatchSortGroup(b);
+          if (groupDiff !== 0) return groupDiff;
+          const sectionDiff =
+            SECTION_CATEGORY_RANK[a.sectionCategory] -
+            SECTION_CATEGORY_RANK[b.sectionCategory];
+          if (sectionDiff !== 0) return sectionDiff;
+          return (
+            EXCERPT_MATCH_TYPE_RANK[a.matchType] -
+            EXCERPT_MATCH_TYPE_RANK[b.matchType]
+          );
+        }
+      );
 
       const missingLabels: string[] = [];
       if (!labelA.found) missingLabels.push(drugA.name);
@@ -541,13 +742,14 @@ export function buildInteractionReport(
     }
   }
 
-  // Sort pairs with actionable findings first: both -> direct -> class -> cross_sensitivity -> incomplete -> none
+  // Sort pairs with actionable findings first: both -> direct -> class -> shared_risk -> cross_sensitivity -> incomplete -> none
   const matchTypeRank: Record<PairMatchType, number> = {
     both: 0,
     direct: 1,
     class: 2,
-    cross_sensitivity: 3,
-    none: 4,
+    shared_risk: 3,
+    cross_sensitivity: 4,
+    none: 5,
   };
 
   pairs.sort((a, b) => {
@@ -593,6 +795,8 @@ export function buildInteractionReport(
       classMentionPairs: pairs.filter(
         (p) => p.matchType === "class" || p.matchType === "both"
       ).length,
+      sharedRiskPairs: pairs.filter((p) => p.matchType === "shared_risk")
+        .length,
       crossSensitivityPairs: pairs.filter(
         (p) => p.matchType === "cross_sensitivity"
       ).length,

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./public/logo-horizontal.svg" alt="RxCross" height="76" />
+  <img src="./public/logo-horizontal.svg" alt="RxCross" height="176" />
 </p>
 
 # FDA Drug Label Interaction Checker

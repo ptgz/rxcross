@@ -20,9 +20,22 @@ A clinical web MVP for cross-checking drug interactions directly against officia
 The National Library of Medicine **discontinued the RxNav Drug Interaction API in January 2024**. Rather than relying on deprecated endpoints, proprietary commercial databases, or a custom database for this MVP, **RxCross** combines two active, authoritative public APIs:
 
 1. **RxNorm API (`/REST/drugs.json`, `/REST/approximateTerm.json`, and `/REST/rxcui/{id}/properties.json`)** — used strictly for drug name normalization and `RxCUI` resolution. Suggestions are filtered to pure active ingredients (`IN`) and multi-ingredient combinations (`MIN`), discarding dosage-form and packaged product types (`DFG`, `SCD`, `SBD`, `SCDG`, `SCDF`, `GPCK`, `BPCK`) for clean autocomplete and accurate openFDA matching.
-2. **openFDA Drug Label API (`/drug/label.json`)** — queried in parallel (`Promise.all`) for every selected medication. The backend cross-checks whether Drug B is referenced in Drug A's `drug_interactions`, `contraindications`, `warnings`, or `boxed_warning` sections (and vice versa), returning the exact label excerpts with matched terms highlighted alongside any FDA Boxed Warning alerts.
+2. **openFDA Drug Label API (`/drug/label.json`)** — queried in parallel (`Promise.all`) for every selected medication. In addition to the structured labeling sections (`drug_interactions`, `contraindications`, `warnings`, `boxed_warning`), the backend extracts each drug's **Established Pharmacologic Class** (`openfda.pharm_class_epc`) to power two-tier interaction detection.
 
 All external requests use Next.js native server caching (`next: { revalidate: 86400 }`) to minimize latency and respect public API rate limits without requiring a database.
+
+---
+
+## Two-Tier Interaction Detection
+
+FDA prescribing information frequently warns about entire drug classes rather than listing every individual drug name. A literal-only check produces classic false negatives — for example, **Escitalopram + Ibuprofen** (bleeding risk) often does not mention `"ibuprofen"` or `"escitalopram"` by name, because FDA labels refer to **`NSAIDs`** and **`SSRIs`** instead.
+
+To address this, `POST /api/check` runs a two-tier cross-check across `drug_interactions`, `contraindications`, `warnings`, and `boxed_warning`:
+
+1. **Tier 1 — Direct mention:** Scans Drug A's label for Drug B's normalized active ingredient, salt-stripped root, and FDA generic/brand names (and vice versa) using word-boundary (`\b`) case-insensitive regex.
+2. **Tier 2 — Pharmacological class-level mention (`pharm_class_epc`):** Strips the `[EPC]` tag from each drug's `openfda.pharm_class_epc` metadata and maps it to common FDA label acronyms and synonyms in `src/lib/pharm-classes.ts` (e.g., *Selective Serotonin Reuptake Inhibitor* → `SSRI`/`SSRIs`; *Nonsteroidal Anti-inflammatory Drug* → `NSAID`/`NSAIDs`; *HMG-CoA Reductase Inhibitor* → `statin`/`statins`; *Monoamine Oxidase Inhibitor* → `MAOI`/`MAOIs`; plus ACE inhibitors, beta-blockers, benzodiazepines, opioids, anticoagulants, corticosteroids, SNRIs, and PPIs).
+
+Each pair reports whether findings are `direct`, `class`, `both`, or `none`, highlighting the exact matched term in context and displaying the triggering pharmacological class.
 
 ---
 
@@ -50,8 +63,9 @@ src/
 │   ├── InteractionChecker.tsx  # Selected chips, one-click examples, check trigger
 │   └── ResultsDossier.tsx      # Summary ledger, Boxed Warnings, pairwise dossier
 └── lib/
-    ├── interactions.ts         # Bidirectional cross-check and excerpt extraction
-    ├── openfda.ts              # openFDA client (revalidate: 86400)
+    ├── interactions.ts         # Two-tier cross-check (direct + class) and excerpts
+    ├── openfda.ts              # openFDA client + EPC extraction (revalidate: 86400)
+    ├── pharm-classes.ts        # EPC normalization and clinical acronym/synonym map
     ├── rxnorm.ts               # RxNorm client and IN/MIN filtering
     └── types.ts                # Shared TypeScript interfaces
 ```

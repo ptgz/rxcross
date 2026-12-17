@@ -1,3 +1,4 @@
+import { extractPharmClasses } from "./pharm-classes";
 import { stripSaltSuffix } from "./rxnorm";
 import type { DrugLabelRecord, SelectedDrug } from "./types";
 
@@ -8,6 +9,7 @@ interface OpenFdaLabelResult {
   openfda?: {
     generic_name?: string[];
     brand_name?: string[];
+    pharm_class_epc?: string[];
     manufacturer_name?: string[];
     rxcui?: string[];
   };
@@ -121,6 +123,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
             "Temporary openFDA API rate limit reached. Try again shortly or configure OPENFDA_API_KEY.",
           genericNames: [],
           brandNames: [],
+          pharmClasses: [],
           hasBoxedWarning: false,
           boxedWarningText: null,
           sections: {
@@ -146,6 +149,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       errorMessage: `Unable to retrieve the FDA label for ${drug.name} from openFDA right now.`,
       genericNames: [],
       brandNames: [],
+      pharmClasses: [],
       hasBoxedWarning: false,
       boxedWarningText: null,
       sections: {
@@ -169,6 +173,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
         : `No structured FDA drug label found in openFDA for "${drug.name}".`,
       genericNames: [],
       brandNames: [],
+      pharmClasses: [],
       hasBoxedWarning: false,
       boxedWarningText: null,
       sections: {
@@ -194,6 +199,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
     found: true,
     genericNames: matchedResult.openfda?.generic_name ?? [],
     brandNames: matchedResult.openfda?.brand_name ?? [],
+    pharmClasses: extractPharmClasses(matchedResult.openfda?.pharm_class_epc),
     manufacturer: matchedResult.openfda?.manufacturer_name?.[0],
     effectiveTime: matchedResult.effective_time,
     hasBoxedWarning: boxedWarning.length > 0,

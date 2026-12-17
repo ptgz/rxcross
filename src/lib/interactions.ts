@@ -1,3 +1,4 @@
+import { getClassSearchTermGroups } from "./pharm-classes";
 import { stripSaltSuffix } from "./rxnorm";
 import type {
   CheckInteractionsResponse,
@@ -5,6 +6,7 @@ import type {
   LabelExcerptMatch,
   LabelSectionKey,
   PairInteractionResult,
+  PairMatchType,
   SelectedDrug,
 } from "./types";
 
@@ -27,10 +29,13 @@ function escapeRegex(value: string): string {
 }
 
 /**
- * Builds candidate search terms for a target drug (normalized name, salt-stripped root,
- * FDA generic names, and recognizable brand names) to detect mentions inside another drug's label.
+ * Builds candidate literal search terms for a target drug (normalized name, salt-stripped root,
+ * FDA generic names, and recognizable single-word brand names).
  */
-function buildSearchTerms(drug: SelectedDrug, label?: DrugLabelRecord): string[] {
+function buildDirectSearchTerms(
+  drug: SelectedDrug,
+  label?: DrugLabelRecord
+): string[] {
   const rawCandidates = new Set<string>();
 
   const addCandidate = (value: string) => {
@@ -49,32 +54,30 @@ function buildSearchTerms(drug: SelectedDrug, label?: DrugLabelRecord): string[]
 
   if (label?.found) {
     for (const generic of label.genericNames) {
-      // Handle combination products gently by adding individual ingredients >= 4 chars
       for (const part of generic.split(/[,/;+]/)) {
         addCandidate(part);
       }
     }
     for (const brand of label.brandNames.slice(0, 3)) {
       const cleanBrand = brand.trim().toLowerCase();
-      // Only include single-word brand names of reasonable length to avoid noisy phrases
       if (cleanBrand.length >= 5 && !/\s/.test(cleanBrand)) {
         rawCandidates.add(cleanBrand);
       }
     }
   }
 
-  // Sort longest first so multi-word matches take precedence over shorter substrings
   return Array.from(rawCandidates).sort((a, b) => b.length - a.length);
 }
 
 /**
- * Extracts readable, sentence-aware excerpts around regex matches in an FDA label section.
+ * Extracts readable, sentence-aware excerpts around word-boundary regex matches
+ * in an FDA label section.
  */
 function extractExcerptsFromText(
   text: string,
   terms: string[],
   maxExcerpts = 2
-): Array<{ excerpt: string; matchedTerms: string[] }> {
+): Array<{ excerpt: string; matchedTerms: string[]; primaryMatchedTerm: string }> {
   if (!text || terms.length === 0) return [];
 
   const pattern = new RegExp(`\\b(${terms.map(escapeRegex).join("|")})\\b`, "gi");
@@ -92,13 +95,16 @@ function extractExcerptsFromText(
 
   if (matches.length === 0) return [];
 
-  const results: Array<{ excerpt: string; matchedTerms: string[] }> = [];
+  const results: Array<{
+    excerpt: string;
+    matchedTerms: string[];
+    primaryMatchedTerm: string;
+  }> = [];
   const usedRanges: Array<[number, number]> = [];
 
   for (const m of matches) {
     if (results.length >= maxExcerpts) break;
 
-    // Skip if this match falls inside an excerpt window we already captured
     if (usedRanges.some(([start, end]) => m.index >= start && m.index <= end)) {
       continue;
     }
@@ -112,7 +118,11 @@ function extractExcerptsFromText(
     // Snap start forward to sentence/word boundary
     if (start > 0) {
       const sentenceStart = text.lastIndexOf(". ", m.index);
-      if (sentenceStart !== -1 && sentenceStart >= start - 40 && sentenceStart < m.index - 10) {
+      if (
+        sentenceStart !== -1 &&
+        sentenceStart >= start - 40 &&
+        sentenceStart < m.index - 10
+      ) {
         start = sentenceStart + 2;
       } else {
         const nextSpace = text.indexOf(" ", start);
@@ -141,9 +151,11 @@ function extractExcerptsFromText(
     const suffix = end < text.length ? "…" : "";
     const snippet = `${prefix}${text.slice(start, end).trim()}${suffix}`;
 
-    // Collect all unique terms matched inside this snippet
     const snippetTerms = new Set<string>();
-    const snippetRegex = new RegExp(`\\b(${terms.map(escapeRegex).join("|")})\\b`, "gi");
+    const snippetRegex = new RegExp(
+      `\\b(${terms.map(escapeRegex).join("|")})\\b`,
+      "gi"
+    );
     let innerMatch: RegExpExecArray | null;
     while ((innerMatch = snippetRegex.exec(snippet)) !== null) {
       snippetTerms.add(innerMatch[0].toLowerCase());
@@ -152,6 +164,7 @@ function extractExcerptsFromText(
     results.push({
       excerpt: snippet,
       matchedTerms: Array.from(snippetTerms),
+      primaryMatchedTerm: m.term,
     });
   }
 
@@ -166,31 +179,59 @@ function findDirectionalMatches(
 ): LabelExcerptMatch[] {
   if (!sourceLabel.found) return [];
 
-  const terms = buildSearchTerms(targetDrug, targetLabel);
-  if (terms.length === 0) return [];
+  const directTerms = buildDirectSearchTerms(targetDrug, targetLabel);
+  const classGroups =
+    targetLabel?.found && targetLabel.pharmClasses.length > 0
+      ? getClassSearchTermGroups(targetLabel.pharmClasses)
+      : [];
 
-  const matches: LabelExcerptMatch[] = [];
+  const directMatches: LabelExcerptMatch[] = [];
+  const classMatches: LabelExcerptMatch[] = [];
 
   for (const section of SEARCHABLE_SECTIONS) {
     const blocks = sourceLabel.sections[section];
     if (!blocks.length) continue;
 
     const combinedText = blocks.join(" ");
-    const excerpts = extractExcerptsFromText(combinedText, terms, 2);
 
-    for (const item of excerpts) {
-      matches.push({
-        sourceDrugName: sourceDrug.name,
-        targetDrugName: targetDrug.name,
-        section,
-        sectionLabel: SECTION_LABELS[section],
-        excerpt: item.excerpt,
-        matchedTerms: item.matchedTerms,
-      });
+    // Tier 1: Direct literal drug mention
+    if (directTerms.length > 0) {
+      const excerpts = extractExcerptsFromText(combinedText, directTerms, 2);
+      for (const item of excerpts) {
+        directMatches.push({
+          sourceDrugName: sourceDrug.name,
+          targetDrugName: targetDrug.name,
+          matchType: "direct",
+          primaryMatchedTerm: item.primaryMatchedTerm,
+          section,
+          sectionLabel: SECTION_LABELS[section],
+          excerpt: item.excerpt,
+          matchedTerms: item.matchedTerms,
+        });
+      }
+    }
+
+    // Tier 2: Pharmacological class-level mention (openFDA pharm_class_epc)
+    for (const group of classGroups) {
+      const excerpts = extractExcerptsFromText(combinedText, group.terms, 1);
+      for (const item of excerpts) {
+        classMatches.push({
+          sourceDrugName: sourceDrug.name,
+          targetDrugName: targetDrug.name,
+          matchType: "class",
+          matchedClass: group.className,
+          primaryMatchedTerm: item.primaryMatchedTerm,
+          section,
+          sectionLabel: SECTION_LABELS[section],
+          excerpt: item.excerpt,
+          matchedTerms: item.matchedTerms,
+        });
+      }
     }
   }
 
-  return matches;
+  // Present direct mentions before class-level mentions; cap class excerpts per direction for readability
+  return [...directMatches, ...classMatches.slice(0, 3)];
 }
 
 function trimBoxedWarning(text: string | null): string | null {
@@ -204,15 +245,20 @@ function trimBoxedWarning(text: string | null): string | null {
   return `${cleaned.slice(0, 520).trim()}…`;
 }
 
+function resolvePairMatchType(matches: LabelExcerptMatch[]): PairMatchType {
+  const hasDirect = matches.some((m) => m.matchType === "direct");
+  const hasClass = matches.some((m) => m.matchType === "class");
+
+  if (hasDirect && hasClass) return "both";
+  if (hasDirect) return "direct";
+  if (hasClass) return "class";
+  return "none";
+}
+
 export function buildInteractionReport(
   drugs: SelectedDrug[],
   labels: DrugLabelRecord[]
 ): CheckInteractionsResponse {
-  const labelMap = new Map<string, DrugLabelRecord>();
-  drugs.forEach((drug, idx) => {
-    labelMap.set(drug.rxcui || drug.normalizedName, labels[idx]);
-  });
-
   const pairs: PairInteractionResult[] = [];
 
   for (let i = 0; i < drugs.length; i++) {
@@ -224,14 +270,19 @@ export function buildInteractionReport(
 
       const matchesAtoB = findDirectionalMatches(drugA, labelA, drugB, labelB);
       const matchesBtoA = findDirectionalMatches(drugB, labelB, drugA, labelA);
-      const allMatches = [...matchesAtoB, ...matchesBtoA];
+      const allMatches = [...matchesAtoB, ...matchesBtoA].sort((a, b) => {
+        if (a.matchType === b.matchType) return 0;
+        return a.matchType === "direct" ? -1 : 1;
+      });
 
       const missingLabels: string[] = [];
       if (!labelA.found) missingLabels.push(drugA.name);
       if (!labelB.found) missingLabels.push(drugB.name);
 
-      let status: PairInteractionResult["status"] = "no_direct_mention";
-      if (allMatches.length > 0) {
+      const matchType = resolvePairMatchType(allMatches);
+
+      let status: PairInteractionResult["status"] = "no_mention_found";
+      if (matchType !== "none") {
         status = "mention_found";
       } else if (missingLabels.length > 0) {
         status = "incomplete_data";
@@ -242,16 +293,26 @@ export function buildInteractionReport(
         drugA,
         drugB,
         status,
+        matchType,
         matches: allMatches,
         missingLabels,
       });
     }
   }
 
-  // Sort pairs with mentions first so the clinician/user sees actionable findings immediately
+  // Sort pairs with actionable findings first: both -> direct -> class -> incomplete -> none
+  const matchTypeRank: Record<PairMatchType, number> = {
+    both: 0,
+    direct: 1,
+    class: 2,
+    none: 3,
+  };
+
   pairs.sort((a, b) => {
-    const rank = { mention_found: 0, incomplete_data: 1, no_direct_mention: 2 };
-    return rank[a.status] - rank[b.status];
+    const rankDiff = matchTypeRank[a.matchType] - matchTypeRank[b.matchType];
+    if (rankDiff !== 0) return rankDiff;
+    const statusRank = { mention_found: 0, incomplete_data: 1, no_mention_found: 2 };
+    return statusRank[a.status] - statusRank[b.status];
   });
 
   const drugsSummary = drugs.map((drug, idx) => {
@@ -263,6 +324,7 @@ export function buildInteractionReport(
       foundInOpenFda: label.found,
       genericNames: label.genericNames,
       brandNames: label.brandNames,
+      pharmClasses: label.pharmClasses,
       hasBoxedWarning: label.hasBoxedWarning,
       boxedWarningExcerpt: trimBoxedWarning(label.boxedWarningText),
       effectiveTime: label.effectiveTime,
@@ -279,6 +341,12 @@ export function buildInteractionReport(
       totalDrugs: drugs.length,
       totalPairs: pairs.length,
       pairsWithMentions: pairs.filter((p) => p.status === "mention_found").length,
+      directMentionPairs: pairs.filter(
+        (p) => p.matchType === "direct" || p.matchType === "both"
+      ).length,
+      classMentionPairs: pairs.filter(
+        (p) => p.matchType === "class" || p.matchType === "both"
+      ).length,
       drugsWithBoxedWarning: drugsSummary.filter((d) => d.hasBoxedWarning).length,
       drugsNotFound: drugsSummary.filter((d) => !d.foundInOpenFda).length,
       rateLimited: labels.some((l) => l.errorCode === "RATE_LIMITED"),

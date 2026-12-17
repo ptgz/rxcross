@@ -35,6 +35,15 @@ const CLINICAL_EXAMPLES: Array<{
       },
     ],
   },
+  {
+    id: "escitalopram-ibuprofen",
+    label: "Escitalopram + Ibuprofen",
+    note: "SSRI + NSAID (class-level)",
+    drugs: [
+      { rxcui: "321988", name: "Escitalopram", normalizedName: "escitalopram" },
+      { rxcui: "5640", name: "Ibuprofen", normalizedName: "ibuprofen" },
+    ],
+  },
 ];
 
 export function InteractionChecker() {

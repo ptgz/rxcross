@@ -18,6 +18,9 @@ export type LabelSectionKey =
   | "contraindications"
   | "boxed_warning";
 
+export type ExcerptMatchType = "direct" | "class";
+export type PairMatchType = "direct" | "class" | "both" | "none";
+
 export interface DrugLabelRecord {
   queryName: string;
   rxcui: string;
@@ -26,6 +29,7 @@ export interface DrugLabelRecord {
   errorMessage?: string;
   genericNames: string[];
   brandNames: string[];
+  pharmClasses: string[];
   manufacturer?: string;
   effectiveTime?: string;
   hasBoxedWarning: boolean;
@@ -41,6 +45,9 @@ export interface DrugLabelRecord {
 export interface LabelExcerptMatch {
   sourceDrugName: string;
   targetDrugName: string;
+  matchType: ExcerptMatchType;
+  matchedClass?: string;
+  primaryMatchedTerm: string;
   section: LabelSectionKey;
   sectionLabel: string;
   excerpt: string;
@@ -51,7 +58,8 @@ export interface PairInteractionResult {
   pairId: string;
   drugA: SelectedDrug;
   drugB: SelectedDrug;
-  status: "mention_found" | "no_direct_mention" | "incomplete_data";
+  status: "mention_found" | "no_mention_found" | "incomplete_data";
+  matchType: PairMatchType;
   matches: LabelExcerptMatch[];
   missingLabels: string[];
 }
@@ -65,6 +73,7 @@ export interface CheckInteractionsResponse {
     foundInOpenFda: boolean;
     genericNames: string[];
     brandNames: string[];
+    pharmClasses: string[];
     hasBoxedWarning: boolean;
     boxedWarningExcerpt: string | null;
     effectiveTime?: string;
@@ -76,6 +85,8 @@ export interface CheckInteractionsResponse {
     totalDrugs: number;
     totalPairs: number;
     pairsWithMentions: number;
+    directMentionPairs: number;
+    classMentionPairs: number;
     drugsWithBoxedWarning: number;
     drugsNotFound: number;
     rateLimited: boolean;

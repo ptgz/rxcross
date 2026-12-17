@@ -15,19 +15,43 @@ function formatFdaDate(raw?: string): string | null {
   return `${year}-${month}-${day}`;
 }
 
-function PairStatusBadge({ status }: { status: PairInteractionResult["status"] }) {
-  if (status === "mention_found") {
+function PairStatusBadge({ pair }: { pair: PairInteractionResult }) {
+  if (pair.status === "mention_found") {
+    if (pair.matchType === "both") {
+      return (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 rounded-sm border border-crimson-border bg-crimson-soft px-2.5 py-0.5 text-xs font-medium text-crimson">
+            <span className="h-1.5 w-1.5 rounded-full bg-crimson" />
+            Direct mention
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/70 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
+            Class-level mention
+          </span>
+        </div>
+      );
+    }
+
+    if (pair.matchType === "direct") {
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-sm border border-crimson-border bg-crimson-soft px-2.5 py-0.5 text-xs font-medium text-crimson">
+          <span className="h-1.5 w-1.5 rounded-full bg-crimson" />
+          Direct mention
+        </span>
+      );
+    }
+
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-sm border border-crimson-border bg-crimson-soft px-2.5 py-0.5 text-xs font-medium text-crimson">
-        <span className="h-1.5 w-1.5 rounded-full bg-crimson" />
-        Label mention found
+      <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/70 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
+        Class-level mention
       </span>
     );
   }
 
-  if (status === "incomplete_data") {
+  if (pair.status === "incomplete_data") {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/60 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
+      <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/45 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
         <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
         Incomplete openFDA data
       </span>
@@ -37,7 +61,7 @@ function PairStatusBadge({ status }: { status: PairInteractionResult["status"] }
   return (
     <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-paper px-2.5 py-0.5 text-xs font-medium text-muted">
       <span className="h-1.5 w-1.5 rounded-full bg-muted/60" />
-      No direct mention found
+      No mention found
     </span>
   );
 }
@@ -58,7 +82,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
             Cross-reference dossier
           </h2>
           <p className="mt-1 text-sm text-muted">
-            Textual review across{" "}
+            Direct and pharmacological class review across{" "}
             <span className="text-ink">Drug Interactions</span>,{" "}
             <span className="text-ink">Contraindications</span>,{" "}
             <span className="text-ink">Warnings</span>, and{" "}
@@ -176,9 +200,11 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
             <article
               key={pair.pairId}
               className={`rounded-md border bg-surface ${
-                pair.status === "mention_found"
+                pair.matchType === "direct" || pair.matchType === "both"
                   ? "border-crimson-border"
-                  : "border-border"
+                  : pair.matchType === "class"
+                    ? "border-amber-border"
+                    : "border-border"
               }`}
             >
               <header className="flex flex-col gap-2 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
@@ -196,7 +222,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                   </p>
                 </div>
 
-                <PairStatusBadge status={pair.status} />
+                <PairStatusBadge pair={pair} />
               </header>
 
               <div className="px-5 py-4">
@@ -204,20 +230,54 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                   <div className="divide-y divide-border/80">
                     {pair.matches.map((match, idx) => (
                       <div
-                        key={`${pair.pairId}-${idx}`}
+                        key={`${pair.pairId}-${match.matchType}-${idx}`}
                         className={idx === 0 ? "pb-4" : "py-4 last:pb-0"}
                       >
                         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <span className="font-medium text-ink">
-                            In{" "}
-                            <span className="text-accent">
-                              {match.sourceDrugName}
-                            </span>{" "}
-                            label mentioning{" "}
-                            <span className="text-amber-ink">
-                              {match.targetDrugName}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`rounded-xs px-1.5 py-0.5 text-[11px] font-medium ${
+                                match.matchType === "direct"
+                                  ? "bg-crimson-soft text-crimson"
+                                  : "bg-amber-highlight/80 text-amber-ink"
+                              }`}
+                            >
+                              {match.matchType === "direct" ? "Direct" : "Class"}
                             </span>
-                          </span>
+
+                            {match.matchType === "direct" ? (
+                              <span className="font-medium text-ink">
+                                In{" "}
+                                <span className="text-accent">
+                                  {match.sourceDrugName}
+                                </span>{" "}
+                                label mentioning{" "}
+                                <span className="text-amber-ink">
+                                  {match.targetDrugName}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="font-medium text-ink">
+                                <span className="text-accent">
+                                  {match.sourceDrugName}
+                                </span>{" "}
+                                label mentions{" "}
+                                <span className="text-amber-ink">
+                                  {match.primaryMatchedTerm}
+                                </span>{" "}
+                                <span className="font-normal text-muted">
+                                  (class of {match.targetDrugName}
+                                  {match.matchedClass &&
+                                  match.matchedClass.toLowerCase() !==
+                                    match.primaryMatchedTerm.toLowerCase()
+                                    ? `: ${match.matchedClass}`
+                                    : ""}
+                                  )
+                                </span>
+                              </span>
+                            )}
+                          </div>
+
                           <span className="rounded-sm bg-paper px-2 py-0.5 text-muted">
                             Section: {match.sectionLabel}
                           </span>
@@ -243,7 +303,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                   </p>
                 ) : (
                   <p className="max-w-[68ch] text-sm leading-relaxed text-muted">
-                    No direct textual mention between{" "}
+                    No direct or pharmacological class-level mention between{" "}
                     <span className="font-medium text-ink">
                       {pair.drugA.name}
                     </span>{" "}
@@ -252,8 +312,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                       {pair.drugB.name}
                     </span>{" "}
                     was found in the reviewed openFDA label sections. Absence of
-                    a literal mention does not rule out class-level or clinical
-                    interactions.
+                    a label mention does not guarantee clinical safety.
                   </p>
                 )}
               </div>
@@ -274,6 +333,9 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                 <th className="py-2 pr-4 font-medium">Ingredient (RxNorm)</th>
                 <th className="py-2 pr-4 font-medium">RxCUI</th>
                 <th className="py-2 pr-4 font-medium">openFDA generic name</th>
+                <th className="py-2 pr-4 font-medium">
+                  Pharmacologic class (EPC)
+                </th>
                 <th className="py-2 font-medium">Label effective date</th>
               </tr>
             </thead>
@@ -288,6 +350,11 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                     {drug.foundInOpenFda
                       ? drug.genericNames.slice(0, 2).join(", ") || "Available"
                       : "Not found"}
+                  </td>
+                  <td className="py-2 pr-4 text-muted">
+                    {drug.pharmClasses.length > 0
+                      ? drug.pharmClasses.join(", ")
+                      : "—"}
                   </td>
                   <td className="py-2 tabular-nums text-muted">
                     {formatFdaDate(drug.effectiveTime) ?? "—"}

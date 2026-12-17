@@ -431,27 +431,6 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
             </tbody>
           </table>
         </div>
-        <p className="mt-3 text-xs text-muted">
-          Drug normalization via{" "}
-          <a
-            href="https://lhncbc.nlm.nih.gov/RxNav/APIs/RxNormAPIs.html"
-            target="_blank"
-            rel="noreferrer"
-            className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
-          >
-            RxNorm API (NLM/NIH)
-          </a>{" "}
-          and structured drug labeling via{" "}
-          <a
-            href="https://open.fda.gov/apis/drug/label/"
-            target="_blank"
-            rel="noreferrer"
-            className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
-          >
-            openFDA Drug Label API
-          </a>
-          .
-        </p>
       </footer>
     </section>
   );

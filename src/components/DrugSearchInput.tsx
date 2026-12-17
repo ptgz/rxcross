@@ -148,7 +148,7 @@ export function DrugSearchInput({
         htmlFor="drug-search-input"
         className="mb-2 block text-sm font-medium text-ink"
       >
-        Add medication (active ingredient via RxNorm)
+        Add medication (active ingredient)
       </label>
 
       <div className="relative flex items-center">
@@ -207,16 +207,14 @@ export function DrugSearchInput({
           className="w-full rounded-md border border-border-strong bg-surface py-3 pr-24 pl-10 text-[15px] text-ink placeholder:text-muted/70 transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:bg-paper disabled:text-muted"
         />
 
-        <div className="pointer-events-none absolute right-3 flex items-center gap-2 text-xs text-muted">
-          {isLoading ? (
-            <span className="inline-flex items-center gap-1.5 text-accent">
+        {isLoading && (
+          <div className="pointer-events-none absolute right-3 flex items-center text-xs text-accent">
+            <span className="inline-flex items-center gap-1.5">
               <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
               Searching
             </span>
-          ) : (
-            <span className="hidden sm:inline">RxNorm</span>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {isOpen && (

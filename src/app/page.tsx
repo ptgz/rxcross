@@ -5,17 +5,12 @@ export default function HomePage() {
   return (
     <div className="min-h-screen pb-24">
       <header className="border-b border-border bg-surface">
-        <div className="mx-auto flex max-w-4xl items-baseline justify-between gap-4 px-4 py-4 sm:px-6">
-          <div className="flex items-baseline gap-3">
-            <span className="font-serif text-xl font-semibold tracking-tight text-ink">
-              RxCross
-            </span>
-            <span className="hidden text-xs text-muted sm:inline">
-              Official FDA drug label cross-reference
-            </span>
-          </div>
-          <span className="text-xs text-muted">
-            RxNorm + openFDA
+        <div className="mx-auto flex max-w-4xl items-baseline gap-3 px-4 py-4 sm:px-6">
+          <span className="font-serif text-xl font-semibold tracking-tight text-ink">
+            RxCross
+          </span>
+          <span className="hidden text-xs text-muted sm:inline">
+            Official FDA drug label cross-reference
           </span>
         </div>
       </header>

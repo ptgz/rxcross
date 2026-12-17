@@ -10,11 +10,11 @@ A clinical web MVP for cross-checking drug interactions directly against officia
 
 ## Live Demos
 
-Replace `https://your-domain.com` with your deployed `NEXT_PUBLIC_SITE_URL` (or `http://localhost:3000` locally) to jump straight into pre-populated clinical scenarios:
+Skip the empty search box and open a pre-populated cross-reference dossier directly:
 
-- **[Simvastatin + Clarithromycin (US / FDA)](https://your-domain.com/?region=us&drugs=simvastatin,clarithromycin)** (`/?region=us&drugs=simvastatin,clarithromycin`) — Direct mentions, class-level matching (`HMG-CoA Reductase Inhibitor`), same-section deduplication, and shared risks.
-- **[Escitalopram + Azitromicina (BR / ANVISA)](https://your-domain.com/?region=br&drugs=escitalopram,azitromicina)** (`/?region=br&drugs=escitalopram,azitromicina`) — Portuguese *bula* lookup surfacing shared additive risk (`QT prolongation`).
-- **[Dipyrone + Ibuprofen (US → BR Fallback)](https://your-domain.com/?region=us&drugs=dipyrone,ibuprofen)** (`/?region=us&drugs=dipyrone,ibuprofen`) — Missing-label warning banner and one-click fallback to BR (ANVISA) with cross-region alias resolution (`Dipyrone` → `Dipirona`).
+- **[Simvastatin + Clarithromycin (US / FDA)](https://rxcross.ptgz.dev/?region=us&drugs=simvastatin,clarithromycin)** — Classic contraindication demonstrating direct mentions, pharmacological class matching (`HMG-CoA Reductase Inhibitor`), same-section deduplication, and shared risks.
+- **[Escitalopram + Azitromicina (BR / ANVISA)](https://rxcross.ptgz.dev/?region=br&drugs=escitalopram,azitromicina)** — Portuguese *bula* lookup surfacing shared additive risk (`QT prolongation` / `prolongamento do intervalo QT`).
+- **[Dipyrone + Ibuprofen (US → BR Fallback)](https://rxcross.ptgz.dev/?region=us&drugs=dipyrone,ibuprofen)** — Demonstrates the missing-label warning banner and one-click fallback to BR (ANVISA) with cross-region alias resolution (`Dipyrone` → `Dipirona`).
 
 ---
 
@@ -150,7 +150,7 @@ Copy `.env.example` to `.env.local` to configure environment variables for local
 | --- | --- | --- |
 | `OPENFDA_API_KEY` | No | Free API key from [openFDA](https://open.fda.gov/apis/authentication/). US mode works without a key at 1,000 requests/day; adding a key increases the limit to 120,000 requests/day. |
 | `PRESCRI_API_KEY` | For `BR (ANVISA)` | API key from [Prescri](https://remedios.prescri.com.br) sent via the `x-api-key` header for Brazilian ANVISA medication search and *bula* retrieval. |
-| `NEXT_PUBLIC_SITE_URL` | No | Canonical public site URL (e.g., `https://your-domain.com`) used for Next.js `metadataBase` and Open Graph / Twitter social preview URLs in `src/app/layout.tsx`. Defaults to `http://localhost:3000` when unset. |
+| `NEXT_PUBLIC_SITE_URL` | No | Canonical public site URL (e.g., `https://rxcross.ptgz.dev`) used for Next.js `metadataBase` and Open Graph / Twitter social preview URLs in `src/app/layout.tsx`. Defaults to `http://localhost:3000` when unset. |
 
 ---
 

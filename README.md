@@ -8,6 +8,16 @@ A clinical web MVP for cross-checking drug interactions directly against officia
 
 ---
 
+## Live Demos
+
+Skip the empty search box and open a pre-populated cross-reference dossier directly:
+
+- **[Simvastatin + Clarithromycin (US / FDA)](https://your-domain.com/?region=us&drugs=simvastatin,clarithromycin)** — Classic contraindication demonstrating direct mentions, pharmacological class matching (`HMG-CoA Reductase Inhibitor`), same-section deduplication, and shared risks.
+- **[Escitalopram + Azitromicina (BR / ANVISA)](https://your-domain.com/?region=br&drugs=escitalopram,azitromicina)** — Portuguese *bula* lookup surfacing shared additive risk (`QT prolongation` / `prolongamento do intervalo QT`).
+- **[Dipyrone + Ibuprofen (US → BR Fallback)](https://your-domain.com/?region=us&drugs=dipyrone,ibuprofen)** — Demonstrates the missing-label warning banner and one-click fallback to BR (ANVISA) with cross-region alias resolution (`Dipyrone` → `Dipirona`).
+
+---
+
 ## Overview & Stack
 
 - **Framework:** Next.js 16 (App Router, Route Handlers, native `fetch` caching with `revalidate: 86400`)

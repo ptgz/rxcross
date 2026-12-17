@@ -123,8 +123,8 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
       className="mt-10 space-y-8 border-t border-border pt-8"
     >
       {/* 1. Clinical Summary Ledger */}
-      <div className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-6 border-b border-border pb-6 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0 max-w-xl">
           <h2 className="font-serif text-2xl font-medium tracking-tight text-ink">
             {t.dossierTitle}
           </h2>
@@ -139,15 +139,19 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
           </p>
         </div>
 
-        <dl className="flex flex-wrap gap-6 tabular-nums">
+        <dl className="flex shrink-0 flex-wrap items-start gap-x-6 gap-y-3 tabular-nums sm:flex-nowrap">
           <div>
-            <dt className="text-xs text-muted">{t.pairsAnalyzed}</dt>
+            <dt className="whitespace-nowrap text-xs text-muted">
+              {t.pairsAnalyzed}
+            </dt>
             <dd className="text-lg font-semibold text-ink">
               {report.summary.totalPairs}
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-muted">{t.mentionsFound}</dt>
+            <dt className="whitespace-nowrap text-xs text-muted">
+              {t.mentionsFound}
+            </dt>
             <dd
               className={`text-lg font-semibold ${
                 report.summary.pairsWithMentions > 0
@@ -159,7 +163,9 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-muted">{t.boxedWarnings}</dt>
+            <dt className="whitespace-nowrap text-xs text-muted">
+              {t.boxedWarnings}
+            </dt>
             <dd
               className={`text-lg font-semibold ${
                 report.summary.drugsWithBoxedWarning > 0

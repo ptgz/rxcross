@@ -17,10 +17,27 @@ const newsreader = Newsreader({
   display: "swap",
 });
 
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+
+const title = "RxCross — FDA & ANVISA Drug Label Interaction Checker";
+const description =
+  "Clinical cross-referencing of drug interactions, warnings, contraindications, and boxed warnings directly from official U.S. FDA labels (openFDA / RxNorm) and Brazilian ANVISA bulas (Prescri API).";
+
 export const metadata: Metadata = {
-  title: "RxCross — FDA & ANVISA Drug Label Interaction Checker",
-  description:
-    "Clinical cross-referencing of drug interactions, warnings, contraindications, and boxed warnings directly from official U.S. FDA labels (openFDA / RxNorm) and Brazilian ANVISA bulas (Prescri API).",
+  metadataBase: new URL(siteUrl),
+  title,
+  description,
+  openGraph: {
+    type: "website",
+    siteName: "RxCross",
+    title,
+    description,
+  },
+  twitter: {
+    card: "summary_large_image",
+    title,
+    description,
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { CheckInteractionsResponse, PairInteractionResult } from "@/lib/types";
 import { HighlightedExcerpt } from "./HighlightedExcerpt";
 
@@ -67,8 +68,19 @@ function PairStatusBadge({ pair }: { pair: PairInteractionResult }) {
 }
 
 export function ResultsDossier({ report }: ResultsDossierProps) {
+  const [expandedSections, setExpandedSections] = useState<
+    Record<string, boolean>
+  >({});
+
   const drugsWithBoxed = report.drugs.filter((d) => d.hasBoxedWarning);
   const missingDrugs = report.drugs.filter((d) => !d.foundInOpenFda);
+
+  function toggleSection(matchKey: string) {
+    setExpandedSections((prev) => ({
+      ...prev,
+      [matchKey]: !prev[matchKey],
+    }));
+  }
 
   return (
     <section
@@ -228,69 +240,109 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
               <div className="px-5 py-4">
                 {pair.matches.length > 0 ? (
                   <div className="divide-y divide-border/80">
-                    {pair.matches.map((match, idx) => (
-                      <div
-                        key={`${pair.pairId}-${match.matchType}-${idx}`}
-                        className={idx === 0 ? "pb-4" : "py-4 last:pb-0"}
-                      >
-                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`rounded-xs px-1.5 py-0.5 text-[11px] font-medium ${
-                                match.matchType === "direct"
-                                  ? "bg-crimson-soft text-crimson"
-                                  : "bg-amber-highlight/80 text-amber-ink"
-                              }`}
-                            >
-                              {match.matchType === "direct" ? "Direct" : "Class"}
-                            </span>
+                    {pair.matches.map((match, idx) => {
+                      const matchKey = `${report.checkedAt}-${pair.pairId}-${match.matchType}-${idx}`;
+                      const isExpanded = Boolean(expandedSections[matchKey]);
 
-                            {match.matchType === "direct" ? (
-                              <span className="font-medium text-ink">
-                                In{" "}
-                                <span className="text-accent">
-                                  {match.sourceDrugName}
-                                </span>{" "}
-                                label mentioning{" "}
-                                <span className="text-amber-ink">
-                                  {match.targetDrugName}
-                                </span>
+                      return (
+                        <div
+                          key={matchKey}
+                          className={idx === 0 ? "pb-4" : "py-4 last:pb-0"}
+                        >
+                          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded-xs px-1.5 py-0.5 text-[11px] font-medium ${
+                                  match.matchType === "direct"
+                                    ? "bg-crimson-soft text-crimson"
+                                    : "bg-amber-highlight/80 text-amber-ink"
+                                }`}
+                              >
+                                {match.matchType === "direct" ? "Direct" : "Class"}
                               </span>
-                            ) : (
-                              <span className="font-medium text-ink">
-                                <span className="text-accent">
-                                  {match.sourceDrugName}
-                                </span>{" "}
-                                label mentions{" "}
-                                <span className="text-amber-ink">
-                                  {match.primaryMatchedTerm}
-                                </span>{" "}
-                                <span className="font-normal text-muted">
-                                  (class of {match.targetDrugName}
-                                  {match.matchedClass &&
-                                  match.matchedClass.toLowerCase() !==
-                                    match.primaryMatchedTerm.toLowerCase()
-                                    ? `: ${match.matchedClass}`
-                                    : ""}
-                                  )
+
+                              {match.matchType === "direct" ? (
+                                <span className="font-medium text-ink">
+                                  In{" "}
+                                  <span className="text-accent">
+                                    {match.sourceDrugName}
+                                  </span>{" "}
+                                  label mentioning{" "}
+                                  <span className="text-amber-ink">
+                                    {match.targetDrugName}
+                                  </span>
                                 </span>
-                              </span>
-                            )}
+                              ) : (
+                                <span className="font-medium text-ink">
+                                  <span className="text-accent">
+                                    {match.sourceDrugName}
+                                  </span>{" "}
+                                  label mentions{" "}
+                                  <span className="text-amber-ink">
+                                    {match.primaryMatchedTerm}
+                                  </span>{" "}
+                                  <span className="font-normal text-muted">
+                                    (class of {match.targetDrugName}
+                                    {match.matchedClass &&
+                                    match.matchedClass.toLowerCase() !==
+                                      match.primaryMatchedTerm.toLowerCase()
+                                      ? `: ${match.matchedClass}`
+                                      : ""}
+                                    )
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+
+                            <span className="rounded-sm bg-paper px-2 py-0.5 text-muted">
+                              Section: {match.sectionLabel}
+                            </span>
                           </div>
 
-                          <span className="rounded-sm bg-paper px-2 py-0.5 text-muted">
-                            Section: {match.sectionLabel}
-                          </span>
-                        </div>
+                          {isExpanded ? (
+                            <div className="max-h-72 overflow-y-auto rounded-sm border border-border bg-paper/60 px-4 py-3">
+                              <p className="max-w-[68ch] font-serif text-[15px] leading-[1.68] text-ink/90">
+                                <HighlightedExcerpt
+                                  text={match.fullSectionText}
+                                  terms={match.matchedTerms}
+                                />
+                              </p>
+                            </div>
+                          ) : (
+                            <blockquote className="max-w-[68ch] border-l-2 border-amber-border pl-4 font-serif text-[15.5px] leading-[1.68] text-ink/90">
+                              <HighlightedExcerpt
+                                text={match.excerpt}
+                                terms={match.matchedTerms}
+                              />
+                            </blockquote>
+                          )}
 
-                        <blockquote className="max-w-[68ch] border-l-2 border-amber-border pl-4 font-serif text-[15.5px] leading-[1.68] text-ink/90">
-                          <HighlightedExcerpt
-                            text={match.excerpt}
-                            terms={match.matchedTerms}
-                          />
-                        </blockquote>
-                      </div>
-                    ))}
+                          <div className="mt-2.5 flex flex-wrap items-center gap-4 text-xs">
+                            <button
+                              type="button"
+                              aria-expanded={isExpanded}
+                              onClick={() => toggleSection(matchKey)}
+                              className="font-medium text-accent underline decoration-accent/35 underline-offset-2 transition-colors hover:decoration-accent"
+                            >
+                              {isExpanded
+                                ? "Collapse section"
+                                : "Show full section"}
+                            </button>
+
+                            {isExpanded && match.sourceDailyMedUrl && (
+                              <a
+                                href={match.sourceDailyMedUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
+                              >
+                                View full FDA label on DailyMed ↗
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : pair.status === "incomplete_data" ? (
                   <p className="max-w-[68ch] text-sm leading-relaxed text-muted">
@@ -336,7 +388,8 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                 <th className="py-2 pr-4 font-medium">
                   Pharmacologic class (EPC)
                 </th>
-                <th className="py-2 font-medium">Label effective date</th>
+                <th className="py-2 pr-4 font-medium">Label effective date</th>
+                <th className="py-2 font-medium">Official Label</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60 text-ink/90">
@@ -356,8 +409,22 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                       ? drug.pharmClasses.join(", ")
                       : "—"}
                   </td>
-                  <td className="py-2 tabular-nums text-muted">
+                  <td className="py-2 pr-4 tabular-nums text-muted">
                     {formatFdaDate(drug.effectiveTime) ?? "—"}
+                  </td>
+                  <td className="py-2 whitespace-nowrap">
+                    {drug.dailyMedUrl ? (
+                      <a
+                        href={drug.dailyMedUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
+                      >
+                        DailyMed ↗
+                      </a>
+                    ) : (
+                      <span className="text-muted">—</span>
+                    )}
                   </td>
                 </tr>
               ))}

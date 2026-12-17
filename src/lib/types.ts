@@ -30,6 +30,8 @@ export interface DrugLabelRecord {
   genericNames: string[];
   brandNames: string[];
   pharmClasses: string[];
+  setId: string | null;
+  dailyMedUrl: string | null;
   manufacturer?: string;
   effectiveTime?: string;
   hasBoxedWarning: boolean;
@@ -51,7 +53,9 @@ export interface LabelExcerptMatch {
   section: LabelSectionKey;
   sectionLabel: string;
   excerpt: string;
+  fullSectionText: string;
   matchedTerms: string[];
+  sourceDailyMedUrl: string | null;
 }
 
 export interface PairInteractionResult {
@@ -74,6 +78,8 @@ export interface CheckInteractionsResponse {
     genericNames: string[];
     brandNames: string[];
     pharmClasses: string[];
+    setId: string | null;
+    dailyMedUrl: string | null;
     hasBoxedWarning: boolean;
     boxedWarningExcerpt: string | null;
     effectiveTime?: string;

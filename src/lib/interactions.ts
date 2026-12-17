@@ -24,8 +24,20 @@ const SEARCHABLE_SECTIONS: LabelSectionKey[] = [
   "boxed_warning",
 ];
 
+const MAX_FULL_SECTION_CHARS = 12000;
+
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function capSectionText(text: string, maxChars = MAX_FULL_SECTION_CHARS): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  const cutoff = trimmed.lastIndexOf(". ", maxChars);
+  if (cutoff > maxChars - 500) {
+    return `${trimmed.slice(0, cutoff + 1)} …`;
+  }
+  return `${trimmed.slice(0, maxChars).trim()}…`;
 }
 
 /**
@@ -193,6 +205,7 @@ function findDirectionalMatches(
     if (!blocks.length) continue;
 
     const combinedText = blocks.join(" ");
+    const fullSectionText = capSectionText(combinedText);
 
     // Tier 1: Direct literal drug mention
     if (directTerms.length > 0) {
@@ -206,7 +219,9 @@ function findDirectionalMatches(
           section,
           sectionLabel: SECTION_LABELS[section],
           excerpt: item.excerpt,
+          fullSectionText,
           matchedTerms: item.matchedTerms,
+          sourceDailyMedUrl: sourceLabel.dailyMedUrl,
         });
       }
     }
@@ -224,7 +239,9 @@ function findDirectionalMatches(
           section,
           sectionLabel: SECTION_LABELS[section],
           excerpt: item.excerpt,
+          fullSectionText,
           matchedTerms: item.matchedTerms,
+          sourceDailyMedUrl: sourceLabel.dailyMedUrl,
         });
       }
     }
@@ -325,6 +342,8 @@ export function buildInteractionReport(
       genericNames: label.genericNames,
       brandNames: label.brandNames,
       pharmClasses: label.pharmClasses,
+      setId: label.setId,
+      dailyMedUrl: label.dailyMedUrl,
       hasBoxedWarning: label.hasBoxedWarning,
       boxedWarningExcerpt: trimBoxedWarning(label.boxedWarningText),
       effectiveTime: label.effectiveTime,

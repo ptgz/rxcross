@@ -6,6 +6,7 @@ const OPENFDA_BASE_URL = "https://api.fda.gov/drug/label.json";
 const CACHE_TTL_SECONDS = 86400;
 
 interface OpenFdaLabelResult {
+  set_id?: string;
   openfda?: {
     generic_name?: string[];
     brand_name?: string[];
@@ -124,6 +125,8 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
           genericNames: [],
           brandNames: [],
           pharmClasses: [],
+          setId: null,
+          dailyMedUrl: null,
           hasBoxedWarning: false,
           boxedWarningText: null,
           sections: {
@@ -150,6 +153,8 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       genericNames: [],
       brandNames: [],
       pharmClasses: [],
+      setId: null,
+      dailyMedUrl: null,
       hasBoxedWarning: false,
       boxedWarningText: null,
       sections: {
@@ -174,6 +179,8 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       genericNames: [],
       brandNames: [],
       pharmClasses: [],
+      setId: null,
+      dailyMedUrl: null,
       hasBoxedWarning: false,
       boxedWarningText: null,
       sections: {
@@ -192,6 +199,10 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
   ];
   const contraindications = cleanTextArray(matchedResult.contraindications);
   const boxedWarning = cleanTextArray(matchedResult.boxed_warning);
+  const setId = matchedResult.set_id?.trim() || null;
+  const dailyMedUrl = setId
+    ? `https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=${encodeURIComponent(setId)}`
+    : null;
 
   return {
     queryName: drug.name,
@@ -200,6 +211,8 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
     genericNames: matchedResult.openfda?.generic_name ?? [],
     brandNames: matchedResult.openfda?.brand_name ?? [],
     pharmClasses: extractPharmClasses(matchedResult.openfda?.pharm_class_epc),
+    setId,
+    dailyMedUrl,
     manufacturer: matchedResult.openfda?.manufacturer_name?.[0],
     effectiveTime: matchedResult.effective_time,
     hasBoxedWarning: boxedWarning.length > 0,

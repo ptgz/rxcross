@@ -1,0 +1,383 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildInteractionReport,
+  deduplicateDirectMatches,
+  extractCrossSensitivityContext,
+  findSharedRiskMatches,
+  hasCrossSensitivityCue,
+  scoreDirectMatchExcerpt,
+} from "@/lib/interactions";
+import type {
+  DrugLabelRecord,
+  LabelExcerptMatch,
+  SelectedDrug,
+} from "@/lib/types";
+
+function makeDrug(
+  name: string,
+  overrides: Partial<SelectedDrug> = {}
+): SelectedDrug {
+  const normalized = name.toLowerCase();
+  return {
+    rxcui: overrides.rxcui ?? `rxcui-${normalized}`,
+    name,
+    normalizedName: overrides.normalizedName ?? normalized,
+    ...overrides,
+  };
+}
+
+function makeLabel(
+  drug: SelectedDrug,
+  sections: Partial<DrugLabelRecord["sections"]> = {},
+  overrides: Partial<DrugLabelRecord> = {}
+): DrugLabelRecord {
+  return {
+    queryName: drug.name,
+    rxcui: drug.rxcui,
+    found: true,
+    genericNames: [drug.normalizedName],
+    brandNames: [],
+    pharmClasses: [],
+    setId: `set-${drug.normalizedName}`,
+    dailyMedUrl: `https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=${drug.normalizedName}`,
+    hasBoxedWarning: false,
+    boxedWarningText: null,
+    sections: {
+      drug_interactions: sections.drug_interactions ?? [],
+      warnings: sections.warnings ?? [],
+      contraindications: sections.contraindications ?? [],
+      boxed_warning: sections.boxed_warning ?? [],
+      adverse_reactions: sections.adverse_reactions ?? [],
+    },
+    ...overrides,
+  };
+}
+
+describe("matching engine", () => {
+  describe("direct deduplication (Simvastatin + Clarithromycin)", () => {
+    const highlightsExcerpt =
+      "HIGHLIGHTS OF PRESCRIBING INFORMATION • Concomitant use with strong CYP3A4 inhibitors such as clarithromycin ( 4.5 ) • Myopathy and rhabdomyolysis ( 5.1 ) • Hepatic dysfunction ( 5.4 )";
+    const detailedClinicalExcerpt =
+      "Concomitant administration of simvastatin with clarithromycin is contraindicated because strong CYP3A4 inhibition markedly increases simvastatin concentrations and the risk of myopathy and rhabdomyolysis.";
+    const briefTableExcerpt =
+      "Table 1: Clarithromycin — avoid concomitant use ( 4.5 ) ( 5.4 ) ( 7.1 ).";
+
+    it("scores detailed clinical sentences higher than highlights/TOC lines", () => {
+      expect(scoreDirectMatchExcerpt(detailedClinicalExcerpt)).toBeGreaterThan(
+        scoreDirectMatchExcerpt(highlightsExcerpt)
+      );
+      expect(scoreDirectMatchExcerpt(detailedClinicalExcerpt)).toBeGreaterThan(
+        scoreDirectMatchExcerpt(briefTableExcerpt)
+      );
+    });
+
+    it("keeps only 1 direct match per (sourceDrug, targetDrug, section), prefers clinical detail, and counts dropped excerpts", () => {
+      const baseMatch: Omit<LabelExcerptMatch, "excerpt" | "matchedTerms"> = {
+        sourceDrugName: "Simvastatin",
+        targetDrugName: "Clarithromycin",
+        matchType: "direct",
+        primaryMatchedTerm: "clarithromycin",
+        section: "drug_interactions",
+        sectionCategory: "interaction",
+        sectionLabel: "Drug Interactions",
+        fullSectionText: `${highlightsExcerpt} ${detailedClinicalExcerpt} ${briefTableExcerpt}`,
+        sourceDailyMedUrl: "https://dailymed.nlm.nih.gov/example",
+      };
+
+      const deduped = deduplicateDirectMatches([
+        {
+          ...baseMatch,
+          excerpt: highlightsExcerpt,
+          matchedTerms: ["clarithromycin"],
+        },
+        {
+          ...baseMatch,
+          excerpt: detailedClinicalExcerpt,
+          matchedTerms: ["clarithromycin"],
+        },
+        {
+          ...baseMatch,
+          excerpt: briefTableExcerpt,
+          matchedTerms: ["clarithromycin"],
+        },
+      ]);
+
+      expect(deduped).toHaveLength(1);
+      expect(deduped[0].excerpt).toBe(detailedClinicalExcerpt);
+      expect(deduped[0].additionalMentions).toBe(2);
+    });
+
+    it("deduplicates end-to-end inside buildInteractionReport when a label mentions the drug multiple times in the same section", () => {
+      const simvastatin = makeDrug("Simvastatin");
+      const clarithromycin = makeDrug("Clarithromycin");
+
+      // Separate occurrences far enough apart that extractExcerptsFromText emits 2 separate excerpts
+      const padding = " ".repeat(1) + "Standard monitoring guidance applies to patients receiving lipid-lowering therapy. ".repeat(8);
+      const simvastatinLabel = makeLabel(simvastatin, {
+        drug_interactions: [
+          `${highlightsExcerpt}.${padding}${detailedClinicalExcerpt}`,
+        ],
+      });
+      const clarithromycinLabel = makeLabel(clarithromycin);
+
+      const report = buildInteractionReport(
+        [simvastatin, clarithromycin],
+        [simvastatinLabel, clarithromycinLabel],
+        "us"
+      );
+
+      const pair = report.pairs[0];
+      expect(pair.matchType).toBe("direct");
+      const directMatches = pair.matches.filter(
+        (m) =>
+          m.matchType === "direct" &&
+          m.sourceDrugName === "Simvastatin" &&
+          m.section === "drug_interactions"
+      );
+      expect(directMatches).toHaveLength(1);
+      expect(directMatches[0].excerpt).toContain("contraindicated");
+      expect(directMatches[0].excerpt).toContain("rhabdomyolysis");
+      expect(directMatches[0].additionalMentions).toBe(1);
+    });
+  });
+
+  describe("Tier 3 shared risk (Escitalopram + Azitromicina — BR)", () => {
+    const escitalopram = makeDrug("Escitalopram");
+    const azitromicina = makeDrug("Azitromicina");
+
+    it("emits a qt_prolongation shared_risk match with evidence from both drugs when both labels mention QT risk", () => {
+      const escLabel = makeLabel(escitalopram, {
+        warnings: [
+          "Escitalopram pode causar prolongamento do intervalo QT dose-dependente. Casos de torsades de pointes foram relatados no período pós-comercialização.",
+        ],
+      });
+      const aziLabel = makeLabel(azitromicina, {
+        warnings: [
+          "Repolarização cardíaca prolongada e prolongamento do intervalo QT, conferindo risco de arritmia cardíaca e torsades de pointes, foram observados com macrolídeos.",
+        ],
+      });
+
+      const report = buildInteractionReport(
+        [escitalopram, azitromicina],
+        [escLabel, aziLabel],
+        "br"
+      );
+
+      expect(report.pairs).toHaveLength(1);
+      const pair = report.pairs[0];
+      expect(pair.status).toBe("mention_found");
+      expect(pair.matchType).toBe("shared_risk");
+
+      const qtMatch = pair.matches.find(
+        (m) => m.matchType === "shared_risk" && m.riskId === "qt_prolongation"
+      );
+      expect(qtMatch).toBeDefined();
+      expect(qtMatch?.sharedRiskEvidence?.drugA.drugName).toBe("Escitalopram");
+      expect(qtMatch?.sharedRiskEvidence?.drugA.excerpt).toContain("prolongamento do intervalo QT");
+      expect(qtMatch?.sharedRiskEvidence?.drugB.drugName).toBe("Azitromicina");
+      expect(qtMatch?.sharedRiskEvidence?.drugB.excerpt).toContain("prolongamento do intervalo QT");
+    });
+
+    it("does NOT emit a shared_risk match when only one label mentions QT prolongation", () => {
+      const escLabel = makeLabel(escitalopram, {
+        warnings: [
+          "Escitalopram pode causar prolongamento do intervalo QT e torsades de pointes.",
+        ],
+      });
+      const aziLabel = makeLabel(azitromicina, {
+        warnings: [
+          "Reações gastrintestinais leves como náusea e diarreia podem ocorrer durante o tratamento.",
+        ],
+      });
+
+      const report = buildInteractionReport(
+        [escitalopram, azitromicina],
+        [escLabel, aziLabel],
+        "br"
+      );
+
+      const pair = report.pairs[0];
+      expect(pair.status).toBe("no_mention_found");
+      expect(pair.matchType).toBe("none");
+      expect(pair.matches.filter((m) => m.matchType === "shared_risk")).toHaveLength(0);
+    });
+  });
+
+  describe("CYP450 and organ toxicity shared risks (EN & PT)", () => {
+    it("fires cyp3a4_overlap in EN only when both drugs mention CYP3A4 independently", () => {
+      const drugA = makeDrug("Midazolam");
+      const drugB = makeDrug("Ketoconazole");
+
+      const labelA = makeLabel(drugA, {
+        drug_interactions: [
+          "Midazolam is extensively metabolized by cytochrome P450 3A4 (CYP3A4).",
+        ],
+      });
+      const labelB = makeLabel(drugB, {
+        drug_interactions: [
+          "Ketoconazole is a potent CYP3A4 inhibitor that can increase plasma levels of coadministered substrates.",
+        ],
+      });
+      const labelNoCyp = makeLabel(drugB, {
+        drug_interactions: ["No clinically relevant hepatic enzyme effects reported."],
+      });
+
+      const bothMatch = findSharedRiskMatches(drugA, labelA, drugB, labelB, [], "us");
+      expect(bothMatch.some((m) => m.riskId === "cyp3a4_overlap")).toBe(true);
+
+      const singleMatch = findSharedRiskMatches(drugA, labelA, drugB, labelNoCyp, [], "us");
+      expect(singleMatch.some((m) => m.riskId === "cyp3a4_overlap")).toBe(false);
+    });
+
+    it("fires cyp3a4_overlap in PT only when both drugs mention CYP3A4 independently", () => {
+      const drugA = makeDrug("Midazolam");
+      const drugB = makeDrug("Cetoconazol");
+
+      const labelA = makeLabel(drugA, {
+        drug_interactions: [
+          "Midazolam é metabolizado predominantemente pela via do citocromo P450 3A4.",
+        ],
+      });
+      const labelB = makeLabel(drugB, {
+        drug_interactions: [
+          "Cetoconazol é um potente inibidor da CYP3A4 e pode elevar concentrações plasmáticas.",
+        ],
+      });
+      const labelNoCyp = makeLabel(drugB, {
+        drug_interactions: ["Sem alterações relevantes na metabolização hepática."],
+      });
+
+      const bothMatch = findSharedRiskMatches(drugA, labelA, drugB, labelB, [], "br");
+      expect(bothMatch.some((m) => m.riskId === "cyp3a4_overlap")).toBe(true);
+
+      const singleMatch = findSharedRiskMatches(drugA, labelA, drugB, labelNoCyp, [], "br");
+      expect(singleMatch.some((m) => m.riskId === "cyp3a4_overlap")).toBe(false);
+    });
+
+    it("fires hepatotoxicity in both EN and PT only when both labels mention liver injury", () => {
+      const drugA = makeDrug("Isoniazid");
+      const drugB = makeDrug("Rifampin");
+
+      const labelAEn = makeLabel(drugA, {
+        warnings: ["Severe and sometimes fatal hepatotoxicity has been associated with therapy."],
+      });
+      const labelBEn = makeLabel(drugB, {
+        warnings: ["Monitor transaminases closely due to the risk of drug-induced liver injury."],
+      });
+      const labelSafeEn = makeLabel(drugB, {
+        warnings: ["Mild headache may occur during initiation."],
+      });
+
+      expect(
+        findSharedRiskMatches(drugA, labelAEn, drugB, labelBEn, [], "us").some(
+          (m) => m.riskId === "hepatotoxicity"
+        )
+      ).toBe(true);
+      expect(
+        findSharedRiskMatches(drugA, labelAEn, drugB, labelSafeEn, [], "us").some(
+          (m) => m.riskId === "hepatotoxicity"
+        )
+      ).toBe(false);
+
+      const labelAPt = makeLabel(drugA, {
+        warnings: ["Casos graves de hepatotoxicidade foram relatados durante o tratamento."],
+      });
+      const labelBPt = makeLabel(drugB, {
+        warnings: ["Avaliar função hepática pelo risco de lesão hepática grave."],
+      });
+      const labelSafePt = makeLabel(drugB, {
+        warnings: ["Cefaleia leve pode ocorrer no início do tratamento."],
+      });
+
+      expect(
+        findSharedRiskMatches(drugA, labelAPt, drugB, labelBPt, [], "br").some(
+          (m) => m.riskId === "hepatotoxicity"
+        )
+      ).toBe(true);
+      expect(
+        findSharedRiskMatches(drugA, labelAPt, drugB, labelSafePt, [], "br").some(
+          (m) => m.riskId === "hepatotoxicity"
+        )
+      ).toBe(false);
+    });
+  });
+
+  describe("cross-sensitivity classification & false-positive guards", () => {
+    it("classifies a genuine hypersensitivity/history sentence (Dipirona + Ibuprofeno) as cross_sensitivity", () => {
+      const dipirona = makeDrug("Dipirona");
+      const ibuprofeno = makeDrug("Ibuprofeno");
+
+      const dipironaLabel = makeLabel(dipirona, {
+        contraindications: [
+          "Contraindicado em pacientes com histórico de broncospasmo, urticária ou outras reações de hipersensibilidade após o uso de analgésicos como ibuprofeno ou diclofenaco.",
+        ],
+      });
+      const ibuprofenoLabel = makeLabel(ibuprofeno);
+
+      const report = buildInteractionReport(
+        [dipirona, ibuprofeno],
+        [dipironaLabel, ibuprofenoLabel],
+        "br"
+      );
+
+      const pair = report.pairs[0];
+      expect(pair.status).toBe("mention_found");
+      expect(pair.matchType).toBe("cross_sensitivity");
+      expect(pair.matches).toHaveLength(1);
+      expect(pair.matches[0].matchType).toBe("cross_sensitivity");
+    });
+
+    it("does NOT falsely trigger cross_sensitivity on standalone 'e.g.' in a parenthetical example", () => {
+      const verapamil = makeDrug("Verapamil");
+      const simvastatin = makeDrug("Simvastatin");
+
+      const verapamilLabel = makeLabel(verapamil, {
+        warnings: [
+          "Concomitant use of simvastatin with calcium channel blockers (e.g., verapamil, diltiazem) increases simvastatin exposure and myopathy risk.",
+        ],
+      });
+      const simvastatinLabel = makeLabel(simvastatin);
+
+      const report = buildInteractionReport(
+        [verapamil, simvastatin],
+        [verapamilLabel, simvastatinLabel],
+        "us"
+      );
+
+      const pair = report.pairs[0];
+      expect(pair.matchType).toBe("direct");
+      expect(pair.matches.every((m) => m.matchType === "direct")).toBe(true);
+    });
+
+    it("does NOT falsely trigger cross_sensitivity from a nearby '4.1 Hypersensitivity' heading outside the drug's sentence boundary", () => {
+      const text =
+        "4.1 Hypersensitivity reactions including anaphylaxis have been reported in patients treated with this agent. 4.2 Concomitant administration with simvastatin is contraindicated due to increased risk of rhabdomyolysis.";
+      const idx = text.indexOf("simvastatin");
+      const contextWindow = extractCrossSensitivityContext(
+        text,
+        idx,
+        idx + "simvastatin".length
+      );
+
+      expect(contextWindow).not.toContain("Hypersensitivity");
+      expect(hasCrossSensitivityCue(contextWindow)).toBe(false);
+
+      const clarithromycin = makeDrug("Clarithromycin");
+      const simvastatin = makeDrug("Simvastatin");
+      const clarLabel = makeLabel(clarithromycin, {
+        contraindications: [text],
+      });
+      const simLabel = makeLabel(simvastatin);
+
+      const report = buildInteractionReport(
+        [clarithromycin, simvastatin],
+        [clarLabel, simLabel],
+        "us"
+      );
+
+      const pair = report.pairs[0];
+      expect(pair.matchType).toBe("direct");
+      expect(pair.matches.some((m) => m.matchType === "cross_sensitivity")).toBe(false);
+    });
+  });
+});

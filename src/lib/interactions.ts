@@ -148,7 +148,7 @@ function getCleanedExcerptLength(excerpt: string): number {
  * Scores a `direct` match excerpt so substantive clinical subsections outrank
  * FDA/ANVISA highlights summaries or bare cross-reference lists.
  */
-function scoreDirectMatchExcerpt(excerpt: string): number {
+export function scoreDirectMatchExcerpt(excerpt: string): number {
   const folded = foldDiacritics(excerpt).toLowerCase();
 
   // Reward distinct high-signal interaction/actionability cues
@@ -188,7 +188,7 @@ function scoreDirectMatchExcerpt(excerpt: string): number {
  * keeping the single most informative excerpt and recording dropped occurrences in
  * `additionalMentions`. Leaves `class`, `shared_risk`, and `cross_sensitivity` untouched.
  */
-function deduplicateDirectMatches(
+export function deduplicateDirectMatches(
   matches: LabelExcerptMatch[]
 ): LabelExcerptMatch[] {
   const directGroups = new Map<string, LabelExcerptMatch[]>();
@@ -286,7 +286,7 @@ const CROSS_SENSITIVITY_CUE_REGEX = new RegExp(
  * Extracts a tight, sentence- and section-bounded clause around a match so
  * hypersensitivity cues from adjacent headings or unrelated sentences don't bleed in.
  */
-function extractCrossSensitivityContext(
+export function extractCrossSensitivityContext(
   text: string,
   matchStart: number,
   matchEnd: number
@@ -316,7 +316,7 @@ function extractCrossSensitivityContext(
   return `${before}${text.slice(matchStart, matchEnd)}${after}`.trim();
 }
 
-function hasCrossSensitivityCue(contextWindow: string): boolean {
+export function hasCrossSensitivityCue(contextWindow: string): boolean {
   if (!contextWindow) return false;
   const folded = foldDiacritics(contextWindow).toLowerCase();
   return CROSS_SENSITIVITY_CUE_REGEX.test(folded);
@@ -610,7 +610,7 @@ function extractExcerptsFromText(
   return results;
 }
 
-function findDirectionalMatches(
+export function findDirectionalMatches(
   sourceDrug: SelectedDrug,
   sourceLabel: DrugLabelRecord,
   targetDrug: SelectedDrug,
@@ -809,7 +809,7 @@ function findDrugRiskEvidence(
  * organ-toxicity risks where both drugs independently reference the same
  * risk or pathway even when neither label names the other.
  */
-function findSharedRiskMatches(
+export function findSharedRiskMatches(
   drugA: SelectedDrug,
   labelA: DrugLabelRecord,
   drugB: SelectedDrug,

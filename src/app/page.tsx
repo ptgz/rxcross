@@ -17,7 +17,7 @@ export default function HomePage() {
                 priority
                 className="h-[30px] w-[30px] shrink-0"
               />
-              <span className="font-serif text-xl font-semibold tracking-tight text-ink">
+              <span className="font-serif text-xl leading-none font-semibold tracking-tight text-ink translate-y-0.5">
                 RxCross
               </span>
             </div>

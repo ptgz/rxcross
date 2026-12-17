@@ -1,9 +1,10 @@
+import { parseExplicitRegion } from "./region";
 import type { DrugSuggestion, Region, SelectedDrug } from "./types";
 
 export const MAX_SHARE_DRUGS = 8;
 
 export function parseRegionParam(raw: string | null): Region {
-  return raw?.toLowerCase() === "br" ? "br" : "us";
+  return parseExplicitRegion(raw) ?? "us";
 }
 
 function foldForMatch(value: string): string {
@@ -85,16 +86,13 @@ export function buildShareUrl(
     if (encodedDrugs.length >= MAX_SHARE_DRUGS) break;
   }
 
-  const queryParts: string[] = [];
+  const queryParts: string[] = [`region=${encodeURIComponent(region)}`];
 
   if (encodedDrugs.length > 0) {
-    queryParts.push(`region=${encodeURIComponent(region)}`);
     queryParts.push(`drugs=${encodedDrugs.join(",")}`);
-  } else if (region === "br") {
-    queryParts.push("region=br");
   }
 
-  const queryString = queryParts.length > 0 ? `?${queryParts.join("&")}` : "";
+  const queryString = `?${queryParts.join("&")}`;
   return `${url.origin}${url.pathname}${queryString}${url.hash}`;
 }
 

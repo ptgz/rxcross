@@ -4,7 +4,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { resolveDrugsForRegion } from "@/lib/drug-aliases";
 import { translations } from "@/lib/i18n";
-import { parseRegionParam, replaceShareUrl } from "@/lib/share-url";
+import { parseExplicitRegion } from "@/lib/region";
+import { replaceShareUrl } from "@/lib/share-url";
 import type { Region, SelectedDrug } from "@/lib/types";
 import { DisclaimerBar } from "./DisclaimerBar";
 import {
@@ -24,24 +25,24 @@ function subscribeRegion(onStoreChange: () => void): () => void {
   };
 }
 
-function getClientRegionSnapshot(): Region {
-  const params = new URLSearchParams(window.location.search);
-  return parseRegionParam(params.get("region"));
+interface RxCrossWorkspaceProps {
+  initialRegion?: Region;
 }
 
-function getServerRegionSnapshot(): Region {
-  return "us";
-}
-
-export function RxCrossWorkspace() {
+export function RxCrossWorkspace({
+  initialRegion = "us",
+}: RxCrossWorkspaceProps) {
   const [pendingHandoff, setPendingHandoff] =
     useState<RegionFallbackHandoff | null>(null);
   const [activeDrugs, setActiveDrugs] = useState<SelectedDrug[]>([]);
   const [isSwitchingRegion, setIsSwitchingRegion] = useState(false);
   const region = useSyncExternalStore(
     subscribeRegion,
-    getClientRegionSnapshot,
-    getServerRegionSnapshot
+    () => {
+      const params = new URLSearchParams(window.location.search);
+      return parseExplicitRegion(params.get("region")) ?? initialRegion;
+    },
+    () => initialRegion
   );
 
   const t = translations[region];

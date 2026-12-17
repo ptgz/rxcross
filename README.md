@@ -2,6 +2,8 @@
   <img src="./public/logo-horizontal.svg" alt="RxCross" width="736" />
 </p>
 
+[![CI](https://github.com/ptgz/rxcross/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ptgz/rxcross/actions/workflows/ci.yml)
+
 # FDA & ANVISA Drug Label Interaction Checker
 
 A clinical web MVP for cross-checking drug interactions directly against official **U.S. FDA drug labels** and **Brazilian ANVISA bulas**, built with **Next.js (App Router)**, **TypeScript**, and **Tailwind CSS** — zero database required and ready for one-click deployment on **Vercel**.

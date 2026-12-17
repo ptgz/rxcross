@@ -1,4 +1,8 @@
-import { getClassSearchTermGroups } from "./pharm-classes";
+import {
+  getClassSearchTermGroups,
+  identifyCuratedPharmClasses,
+  type CuratedPharmClassId,
+} from "./pharm-classes";
 import { stripSaltSuffix } from "./rxnorm";
 import {
   getSharedRiskLabel,
@@ -820,6 +824,87 @@ function resolvePairMatchType(matches: LabelExcerptMatch[]): PairMatchType {
   return "none";
 }
 
+function buildTherapeuticDuplicationExcerpt(
+  classLabel: string,
+  region: Region
+): string {
+  if (region === "br") {
+    return `Duplicidade terapêutica (mesma classe: ${classLabel}) — combinar dois medicamentos da mesma classe aumenta o risco de efeitos adversos aditivos sem benefício clínico claro. Consulte um médico ou farmacêutico.`;
+  }
+  return `Therapeutic duplication (same class: ${classLabel}) — taking two drugs from the same pharmacologic class increases the risk of additive adverse effects without clear clinical benefit. Consult a clinician or pharmacist.`;
+}
+
+/**
+ * Detects when two distinct drugs belong to the same curated high-signal
+ * pharmacologic class, surfacing at most one therapeutic duplication alert
+ * per shared class per pair even when neither label cites the other by name.
+ */
+export function findTherapeuticDuplicationMatches(
+  drugA: SelectedDrug,
+  labelA: DrugLabelRecord,
+  drugB: SelectedDrug,
+  labelB: DrugLabelRecord,
+  region: Region = "us"
+): LabelExcerptMatch[] {
+  const normA = foldDiacritics(drugA.normalizedName).toLowerCase().trim();
+  const normB = foldDiacritics(drugB.normalizedName).toLowerCase().trim();
+  if (normA && normB && normA === normB) return [];
+  if (drugA.rxcui && drugB.rxcui && drugA.rxcui === drugB.rxcui) return [];
+
+  const namesA = [
+    drugA.name,
+    drugA.normalizedName,
+    ...(labelA.found ? labelA.genericNames : []),
+  ];
+  const namesB = [
+    drugB.name,
+    drugB.normalizedName,
+    ...(labelB.found ? labelB.genericNames : []),
+  ];
+
+  const classesA = identifyCuratedPharmClasses(
+    namesA,
+    labelA.pharmClasses,
+    region
+  );
+  const classesB = identifyCuratedPharmClasses(
+    namesB,
+    labelB.pharmClasses,
+    region
+  );
+
+  if (classesA.length === 0 || classesB.length === 0) return [];
+
+  const classIdsB = new Set(classesB.map((c) => c.id));
+  const seenShared = new Set<CuratedPharmClassId>();
+  const duplicationMatches: LabelExcerptMatch[] = [];
+
+  for (const cls of classesA) {
+    if (!classIdsB.has(cls.id) || seenShared.has(cls.id)) continue;
+    seenShared.add(cls.id);
+
+    const excerpt = buildTherapeuticDuplicationExcerpt(cls.label, region);
+
+    duplicationMatches.push({
+      sourceDrugName: drugA.name,
+      targetDrugName: drugB.name,
+      matchType: "class",
+      isTherapeuticDuplication: true,
+      matchedClass: cls.label,
+      primaryMatchedTerm: cls.label,
+      section: "warnings",
+      sectionCategory: "warning",
+      sectionLabel: SECTION_LABELS.warnings,
+      excerpt,
+      fullSectionText: excerpt,
+      matchedTerms: [],
+      sourceDailyMedUrl: labelA.dailyMedUrl ?? labelB.dailyMedUrl ?? null,
+    });
+  }
+
+  return duplicationMatches;
+}
+
 export function buildInteractionReport(
   drugs: SelectedDrug[],
   labels: DrugLabelRecord[],
@@ -852,6 +937,13 @@ export function buildInteractionReport(
         ...matchesAtoB,
         ...matchesBtoA,
       ]);
+      const duplicationMatches = findTherapeuticDuplicationMatches(
+        drugA,
+        labelA,
+        drugB,
+        labelB,
+        region
+      );
       const sharedRiskMatches = findSharedRiskMatches(
         drugA,
         labelA,
@@ -860,7 +952,11 @@ export function buildInteractionReport(
         directionalMatches,
         region
       );
-      const allMatches = [...directionalMatches, ...sharedRiskMatches].sort(
+      const allMatches = [
+        ...directionalMatches,
+        ...duplicationMatches,
+        ...sharedRiskMatches,
+      ].sort(
         (a, b) => {
           const groupDiff = getMatchSortGroup(a) - getMatchSortGroup(b);
           if (groupDiff !== 0) return groupDiff;

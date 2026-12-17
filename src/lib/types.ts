@@ -96,6 +96,7 @@ export interface LabelExcerptMatch {
   sourceDrugName: string;
   targetDrugName: string;
   matchType: ExcerptMatchType;
+  isTherapeuticDuplication?: boolean;
   matchedClass?: string;
   riskId?: SharedRiskId;
   riskLabel?: string;

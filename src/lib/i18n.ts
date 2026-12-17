@@ -83,12 +83,14 @@ export interface TranslationDictionary {
     badges: {
       directMention: string;
       classMention: string;
+      therapeuticDuplication: string;
       sharedRisk: string;
       crossSensitivity: string;
       incompleteData: string;
       noMention: string;
       directTag: string;
       classTag: string;
+      therapeuticDuplicationTag: string;
       sharedRiskTag: string;
       crossSensitivityTag: string;
     };
@@ -232,12 +234,14 @@ export const translations: Record<Region, TranslationDictionary> = {
       badges: {
         directMention: "Direct mention",
         classMention: "Class-level mention",
+        therapeuticDuplication: "Therapeutic duplication",
         sharedRisk: "Shared additive risk",
         crossSensitivity: "Cross-sensitivity / history",
         incompleteData: "Incomplete openFDA data",
         noMention: "No interaction mentioned",
         directTag: "Direct",
         classTag: "Class",
+        therapeuticDuplicationTag: "Therapeutic duplication",
         sharedRiskTag: "Shared additive risk",
         crossSensitivityTag: "Cross-sensitivity / history",
       },
@@ -275,11 +279,10 @@ export const translations: Record<Region, TranslationDictionary> = {
         "Could not complete cross-checking for this pair because the FDA label for",
       incompletePairAfter: "is currently unavailable in openFDA.",
       joinAnd: " and ",
-      noMentionBefore:
-        "No direct or pharmacological class-level mention between",
+      noMentionBefore: "No interactions found between",
       noMentionBetween: "and",
       noMentionAfter:
-        "was found in the reviewed openFDA label sections. Absence of a label mention does not guarantee clinical safety.",
+        "in the analyzed label sections. This does not guarantee the combination is safe — always confirm with a clinician or pharmacist.",
       sourcesHeading: "Official sources queried for this check",
       tableHeaders: {
         medication: "Ingredient (RxNorm)",
@@ -409,12 +412,14 @@ export const translations: Record<Region, TranslationDictionary> = {
       badges: {
         directMention: "Menção direta",
         classMention: "Menção por classe",
+        therapeuticDuplication: "Duplicidade terapêutica",
         sharedRisk: "Risco aditivo compartilhado",
         crossSensitivity: "Sensibilidade cruzada / histórico",
         incompleteData: "Dados incompletos da ANVISA",
         noMention: "Nenhuma interação mencionada",
         directTag: "Direta",
         classTag: "Classe",
+        therapeuticDuplicationTag: "Duplicidade terapêutica",
         sharedRiskTag: "Risco aditivo compartilhado",
         crossSensitivityTag: "Sensibilidade cruzada / histórico",
       },
@@ -452,11 +457,10 @@ export const translations: Record<Region, TranslationDictionary> = {
         "Não foi possível concluir a verificação cruzada deste par porque a bula da ANVISA para",
       incompletePairAfter: "não está disponível no momento na Prescri API.",
       joinAnd: " e ",
-      noMentionBefore:
-        "Nenhuma menção direta ou por classe farmacológica entre",
+      noMentionBefore: "Nenhuma interação encontrada entre",
       noMentionBetween: "e",
       noMentionAfter:
-        "foi encontrada nas seções revisadas das bulas da ANVISA (Prescri API). A ausência de menção na bula não garante segurança clínica.",
+        "nas seções analisadas das bulas. Isso não garante que a combinação seja segura — sempre confirme com um médico ou farmacêutico.",
       sourcesHeading: "Fontes oficiais consultadas nesta verificação",
       tableHeaders: {
         medication: "Medicamento (ANVISA)",

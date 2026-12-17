@@ -40,7 +40,12 @@ function PairStatusBadge({
 }) {
   if (pair.status === "mention_found") {
     const hasDirect = pair.matches.some((m) => m.matchType === "direct");
-    const hasClass = pair.matches.some((m) => m.matchType === "class");
+    const hasTherapeuticDuplication = pair.matches.some(
+      (m) => m.isTherapeuticDuplication
+    );
+    const hasClass = pair.matches.some(
+      (m) => m.matchType === "class" && !m.isTherapeuticDuplication
+    );
     const hasSharedRisk = pair.matches.some(
       (m) => m.matchType === "shared_risk"
     );
@@ -54,6 +59,12 @@ function PairStatusBadge({
           <span className="print-color-exact inline-flex items-center gap-1.5 rounded-sm border border-crimson-border bg-crimson-soft px-2.5 py-0.5 text-xs font-medium text-crimson">
             <span className="h-1.5 w-1.5 rounded-full bg-crimson" />
             {t.badges.directMention}
+          </span>
+        )}
+        {hasTherapeuticDuplication && (
+          <span className="print-color-exact inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/80 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
+            {t.badges.therapeuticDuplication}
           </span>
         )}
         {hasClass && (
@@ -232,6 +243,35 @@ export function ResultsDossier({
   ) {
     const matchKey = `${report.checkedAt}-${pairId}-${match.matchType}-${idx}`;
     const isExpanded = Boolean(expandedSections[matchKey]);
+
+    if (match.isTherapeuticDuplication) {
+      return (
+        <div
+          key={matchKey}
+          className={`print-card ${idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}`}
+        >
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+            <span className="print-color-exact rounded-xs border border-amber-border bg-amber-highlight/80 px-1.5 py-0.5 text-[11px] font-medium text-amber-ink">
+              {t.badges.therapeuticDuplicationTag}
+            </span>
+            {match.matchedClass && (
+              <span className="rounded-xs border border-border bg-paper px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                {match.matchedClass}
+              </span>
+            )}
+            <span className="font-semibold text-ink">
+              <span className="text-accent">{match.sourceDrugName}</span>{" "}
+              <span className="font-normal text-muted">+</span>{" "}
+              <span className="text-accent">{match.targetDrugName}</span>
+            </span>
+          </div>
+
+          <p className="max-w-[68ch] border-l-2 border-amber-border pl-4 text-sm leading-relaxed text-ink/90">
+            {match.excerpt}
+          </p>
+        </div>
+      );
+    }
 
     if (match.matchType === "shared_risk" && match.sharedRiskEvidence) {
       const evidenceList = [

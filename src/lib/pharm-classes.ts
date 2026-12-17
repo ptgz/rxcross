@@ -1,7 +1,28 @@
-import { foldDiacritics } from "./text-matching";
+import { escapeRegex, foldDiacritics } from "./text-matching";
 import type { Region } from "./types";
 
 export { foldDiacritics };
+
+export type CuratedPharmClassId =
+  | "pde5_inhibitor"
+  | "ssri"
+  | "nsaid"
+  | "snri"
+  | "maoi"
+  | "ace_inhibitor"
+  | "arb"
+  | "beta_blocker"
+  | "benzodiazepine"
+  | "opioid"
+  | "statin"
+  | "anticoagulant"
+  | "corticosteroid"
+  | "ppi";
+
+export interface CuratedPharmClassMatch {
+  id: CuratedPharmClassId;
+  label: string;
+}
 
 export interface PharmClassTermGroup {
   className: string;
@@ -9,20 +30,79 @@ export interface PharmClassTermGroup {
 }
 
 interface SynonymRule {
+  id: CuratedPharmClassId;
+  /** Whether sharing this class across two distinct drugs triggers a therapeutic duplication alert */
+  duplicationAlert: boolean;
   /** Substrings matched accent- and case-insensitively against the cleaned class name */
   matchPatterns: string[];
   /** Clinical acronyms and synonyms commonly used in US FDA drug label prose */
   synonyms: string[];
   /** Clinical acronyms and synonyms commonly used in Brazilian ANVISA bula prose */
   ptSynonyms: string[];
+  /** Common English active-ingredient roots for fallback class identification */
+  enDrugRoots?: string[];
   /** Common Portuguese active-ingredient roots for fallback class inference when bula metadata omits class */
   ptDrugRoots?: string[];
+  /** Display label in English */
+  enClassName: string;
   /** Display label in Portuguese when inferred */
   ptClassName: string;
 }
 
 const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
   {
+    id: "pde5_inhibitor",
+    duplicationAlert: true,
+    matchPatterns: [
+      "pde5 inhibitor",
+      "pde5 inhibitors",
+      "pde-5 inhibitor",
+      "phosphodiesterase type 5",
+      "phosphodiesterase-5",
+      "phosphodiesterase 5",
+      "inibidor da pde5",
+      "inibidores da pde5",
+      "inibidor da pde-5",
+      "inibidores da pde-5",
+      "fosfodiesterase tipo 5",
+      "fosfodiesterase-5",
+      "fosfodiesterase 5",
+    ],
+    synonyms: [
+      "PDE5 inhibitor",
+      "PDE5 inhibitors",
+      "PDE-5 inhibitor",
+      "phosphodiesterase type 5",
+      "phosphodiesterase-5",
+    ],
+    ptSynonyms: [
+      "inibidor da PDE5",
+      "inibidores da PDE5",
+      "inibidor da PDE-5",
+      "inibidores da PDE-5",
+      "fosfodiesterase tipo 5",
+      "fosfodiesterase-5",
+    ],
+    enDrugRoots: [
+      "sildenafil",
+      "tadalafil",
+      "vardenafil",
+      "avanafil",
+      "lodenafil",
+    ],
+    ptDrugRoots: [
+      "sildenafila",
+      "tadalafila",
+      "vardenafila",
+      "avanafila",
+      "lodenafila",
+    ],
+    enClassName: "PDE5 Inhibitor",
+    ptClassName: "Inibidor da PDE5",
+  },
+  {
+    id: "ssri",
+    duplicationAlert: true,
     matchPatterns: [
       "selective serotonin reuptake inhibitor",
       "inibidor seletivo da recaptacao de serotonina",
@@ -45,6 +125,14 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "inibidor da recaptação de serotonina",
       "inibidores da recaptação de serotonina",
     ],
+    enDrugRoots: [
+      "escitalopram",
+      "citalopram",
+      "fluoxetine",
+      "sertraline",
+      "paroxetine",
+      "fluvoxamine",
+    ],
     ptDrugRoots: [
       "escitalopram",
       "citalopram",
@@ -53,9 +141,12 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "paroxetina",
       "fluvoxamina",
     ],
+    enClassName: "SSRI",
     ptClassName: "Inibidor seletivo da recaptação de serotonina (ISRS)",
   },
   {
+    id: "nsaid",
+    duplicationAlert: true,
     matchPatterns: [
       "nonsteroidal anti-inflammatory",
       "non-steroidal anti-inflammatory",
@@ -84,6 +175,19 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "antiinflamatório não esteroidal",
       "antiinflamatórios não esteroidais",
     ],
+    enDrugRoots: [
+      "ibuprofen",
+      "diclofenac",
+      "naproxen",
+      "ketoprofen",
+      "meloxicam",
+      "piroxicam",
+      "celecoxib",
+      "etoricoxib",
+      "indomethacin",
+      "ketorolac",
+      "mefenamic acid",
+    ],
     ptDrugRoots: [
       "ibuprofeno",
       "diclofenaco",
@@ -100,9 +204,12 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "cetorolaco",
       "acido mefenamico",
     ],
+    enClassName: "NSAID",
     ptClassName: "Anti-inflamatório não esteroidal (AINE)",
   },
   {
+    id: "snri",
+    duplicationAlert: true,
     matchPatterns: [
       "serotonin and norepinephrine reuptake inhibitor",
       "serotonin-norepinephrine reuptake inhibitor",
@@ -123,10 +230,14 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "inibidor da recaptação de serotonina e noradrenalina",
       "inibidores da recaptação de serotonina e noradrenalina",
     ],
+    enDrugRoots: ["venlafaxine", "desvenlafaxine", "duloxetine"],
     ptDrugRoots: ["venlafaxina", "desvenlafaxina", "duloxetina"],
+    enClassName: "SNRI",
     ptClassName: "Inibidor da recaptação de serotonina e noradrenalina (IRSN)",
   },
   {
+    id: "maoi",
+    duplicationAlert: true,
     matchPatterns: [
       "monoamine oxidase inhibitor",
       "inibidor da monoaminoxidase",
@@ -148,10 +259,14 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "inibidor da monoaminoxidase",
       "inibidores da monoaminoxidase",
     ],
+    enDrugRoots: ["tranylcypromine", "moclobemide", "selegiline", "rasagiline"],
     ptDrugRoots: ["tranilcipromina", "moclobemida", "selegilina", "rasagilina"],
+    enClassName: "MAOI",
     ptClassName: "Inibidor da monoaminoxidase (IMAO)",
   },
   {
+    id: "ace_inhibitor",
+    duplicationAlert: true,
     matchPatterns: [
       "angiotensin converting enzyme inhibitor",
       "inibidor da enzima conversora de angiotensina",
@@ -171,10 +286,57 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "inibidor da enzima conversora de angiotensina",
       "inibidores da enzima conversora de angiotensina",
     ],
+    enDrugRoots: ["enalapril", "captopril", "lisinopril", "ramipril", "perindopril"],
     ptDrugRoots: ["enalapril", "captopril", "lisinopril", "ramipril", "perindopril"],
+    enClassName: "ACE Inhibitor",
     ptClassName: "Inibidor da ECA (IECA)",
   },
   {
+    id: "arb",
+    duplicationAlert: true,
+    matchPatterns: [
+      "angiotensin 2 receptor blocker",
+      "angiotensin ii receptor blocker",
+      "angiotensin receptor blocker",
+      "bloqueador do receptor de angiotensina",
+      "bloqueadores do receptor de angiotensina",
+      "antagonista do receptor de angiotensina",
+      "antagonistas do receptor de angiotensina",
+    ],
+    synonyms: [
+      "ARB",
+      "ARBs",
+      "angiotensin II receptor blocker",
+      "angiotensin receptor blocker",
+    ],
+    ptSynonyms: [
+      "BRA",
+      "BRAs",
+      "bloqueador do receptor de angiotensina",
+      "antagonista do receptor de angiotensina II",
+    ],
+    enDrugRoots: [
+      "losartan",
+      "valsartan",
+      "irbesartan",
+      "candesartan",
+      "olmesartan",
+      "telmisartan",
+    ],
+    ptDrugRoots: [
+      "losartana",
+      "valsartana",
+      "irbesartana",
+      "candesartana",
+      "olmesartana",
+      "telmisartana",
+    ],
+    enClassName: "Angiotensin II Receptor Blocker (ARB)",
+    ptClassName: "Bloqueador do receptor de angiotensina (BRA)",
+  },
+  {
+    id: "beta_blocker",
+    duplicationAlert: true,
     matchPatterns: [
       "beta-adrenergic blocker",
       "beta-blocker",
@@ -198,6 +360,14 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "bloqueador beta-adrenérgico",
       "bloqueadores beta-adrenérgicos",
     ],
+    enDrugRoots: [
+      "propranolol",
+      "atenolol",
+      "metoprolol",
+      "carvedilol",
+      "bisoprolol",
+      "nebivolol",
+    ],
     ptDrugRoots: [
       "propranolol",
       "atenolol",
@@ -206,12 +376,24 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "bisoprolol",
       "nebivolol",
     ],
+    enClassName: "Beta-Blocker",
     ptClassName: "Betabloqueador",
   },
   {
+    id: "benzodiazepine",
+    duplicationAlert: true,
     matchPatterns: ["benzodiazepine", "benzodiazepinico", "benzodiazepinicos"],
     synonyms: ["benzodiazepine", "benzodiazepines"],
     ptSynonyms: ["benzodiazepínico", "benzodiazepínicos", "benzodiazepina", "benzodiazepinas"],
+    enDrugRoots: [
+      "diazepam",
+      "clonazepam",
+      "alprazolam",
+      "lorazepam",
+      "bromazepam",
+      "midazolam",
+      "nitrazepam",
+    ],
     ptDrugRoots: [
       "diazepam",
       "clonazepam",
@@ -221,9 +403,12 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "midazolam",
       "nitrazepam",
     ],
+    enClassName: "Benzodiazepine",
     ptClassName: "Benzodiazepínico",
   },
   {
+    id: "opioid",
+    duplicationAlert: true,
     matchPatterns: [
       "opioid agonist",
       "opioid analgesic",
@@ -240,6 +425,15 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "analgésico opioide",
       "analgésicos opioides",
     ],
+    enDrugRoots: [
+      "tramadol",
+      "codeine",
+      "morphine",
+      "oxycodone",
+      "fentanyl",
+      "methadone",
+      "buprenorphine",
+    ],
     ptDrugRoots: [
       "tramadol",
       "codeina",
@@ -249,9 +443,12 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "metadona",
       "buprenorfina",
     ],
+    enClassName: "Opioid",
     ptClassName: "Opioide",
   },
   {
+    id: "statin",
+    duplicationAlert: true,
     matchPatterns: [
       "hmg-coa reductase inhibitor",
       "estatina",
@@ -270,6 +467,14 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "inibidor da HMG-CoA redutase",
       "inibidores da HMG-CoA redutase",
     ],
+    enDrugRoots: [
+      "simvastatin",
+      "atorvastatin",
+      "rosuvastatin",
+      "pravastatin",
+      "pitavastatin",
+      "lovastatin",
+    ],
     ptDrugRoots: [
       "sinvastatina",
       "atorvastatina",
@@ -278,9 +483,12 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "pitavastatina",
       "lovastatina",
     ],
+    enClassName: "Statin",
     ptClassName: "Estatina",
   },
   {
+    id: "anticoagulant",
+    duplicationAlert: true,
     matchPatterns: [
       "anticoagulant",
       "vitamin k antagonist",
@@ -305,6 +513,15 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "cumarínico",
       "cumarínicos",
     ],
+    enDrugRoots: [
+      "warfarin",
+      "rivaroxaban",
+      "apixaban",
+      "dabigatran",
+      "edoxaban",
+      "enoxaparin",
+      "heparin",
+    ],
     ptDrugRoots: [
       "varfarina",
       "rivaroxabana",
@@ -314,9 +531,12 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "enoxaparina",
       "heparina",
     ],
+    enClassName: "Anticoagulant",
     ptClassName: "Anticoagulante",
   },
   {
+    id: "corticosteroid",
+    duplicationAlert: false,
     matchPatterns: [
       "corticosteroid",
       "corticosteroide",
@@ -334,6 +554,14 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "glicocorticoide",
       "glicocorticoides",
     ],
+    enDrugRoots: [
+      "prednisone",
+      "prednisolone",
+      "dexamethasone",
+      "hydrocortisone",
+      "betamethasone",
+      "methylprednisolone",
+    ],
     ptDrugRoots: [
       "prednisona",
       "prednisolona",
@@ -342,9 +570,12 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "betametasona",
       "metilprednisolona",
     ],
+    enClassName: "Corticosteroid",
     ptClassName: "Corticosteroide",
   },
   {
+    id: "ppi",
+    duplicationAlert: true,
     matchPatterns: [
       "proton pump inhibitor",
       "inibidor da bomba de protons",
@@ -364,6 +595,14 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "inibidor da bomba de prótons",
       "inibidores da bomba de prótons",
     ],
+    enDrugRoots: [
+      "omeprazole",
+      "pantoprazole",
+      "esomeprazole",
+      "lansoprazole",
+      "rabeprazole",
+      "dexlansoprazole",
+    ],
     ptDrugRoots: [
       "omeprazol",
       "pantoprazol",
@@ -372,6 +611,7 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "rabeprazol",
       "dexlansoprazol",
     ],
+    enClassName: "Proton Pump Inhibitor (PPI)",
     ptClassName: "Inibidor da bomba de prótons (IBP)",
   },
 ];
@@ -469,4 +709,62 @@ export function getClassSearchTermGroups(
   }
 
   return groups;
+}
+
+function matchesDrugRoot(foldedName: string, root: string): boolean {
+  const foldedRoot = foldDiacritics(root).toLowerCase().trim();
+  if (!foldedRoot) return false;
+  const regex = new RegExp(
+    `(?<![a-z0-9])${escapeRegex(foldedRoot)}(?![a-z0-9])`
+  );
+  return regex.test(foldedName);
+}
+
+/**
+ * Identifies curated high-signal pharmacologic classes for a drug using its
+ * structured `pharmClasses` metadata and, as fallback, its ingredient names.
+ */
+export function identifyCuratedPharmClasses(
+  names: string[],
+  pharmClasses: string[],
+  region: Region = "us"
+): CuratedPharmClassMatch[] {
+  const foldedClasses = pharmClasses
+    .map((c) => foldDiacritics(c).toLowerCase().trim())
+    .filter(Boolean);
+  const foldedNames = names
+    .map((n) => foldDiacritics(n).toLowerCase().trim())
+    .filter(Boolean);
+
+  const matches: CuratedPharmClassMatch[] = [];
+  const seen = new Set<CuratedPharmClassId>();
+
+  for (const rule of PHARM_CLASS_SYNONYMS) {
+    if (!rule.duplicationAlert || seen.has(rule.id)) continue;
+
+    const matchedByClass = foldedClasses.some((cls) =>
+      rule.matchPatterns.some((pattern) => cls.includes(pattern))
+    );
+
+    const allRoots = [
+      ...(rule.enDrugRoots ?? []),
+      ...(rule.ptDrugRoots ?? []),
+    ];
+    const matchedByName =
+      !matchedByClass &&
+      allRoots.length > 0 &&
+      foldedNames.some((name) =>
+        allRoots.some((root) => matchesDrugRoot(name, root))
+      );
+
+    if (matchedByClass || matchedByName) {
+      seen.add(rule.id);
+      matches.push({
+        id: rule.id,
+        label: region === "br" ? rule.ptClassName : rule.enClassName,
+      });
+    }
+  }
+
+  return matches;
 }

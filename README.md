@@ -8,15 +8,27 @@ A clinical web MVP for cross-checking drug interactions directly against officia
 
 ---
 
+## Live Demos
+
+Replace `https://your-domain.com` with your deployed `NEXT_PUBLIC_SITE_URL` (or `http://localhost:3000` locally) to jump straight into pre-populated clinical scenarios:
+
+- **[Simvastatin + Clarithromycin (US / FDA)](https://your-domain.com/?region=us&drugs=simvastatin,clarithromycin)** (`/?region=us&drugs=simvastatin,clarithromycin`) — Direct mentions, class-level matching (`HMG-CoA Reductase Inhibitor`), same-section deduplication, and shared risks.
+- **[Escitalopram + Azitromicina (BR / ANVISA)](https://your-domain.com/?region=br&drugs=escitalopram,azitromicina)** (`/?region=br&drugs=escitalopram,azitromicina`) — Portuguese *bula* lookup surfacing shared additive risk (`QT prolongation`).
+- **[Dipyrone + Ibuprofen (US → BR Fallback)](https://your-domain.com/?region=us&drugs=dipyrone,ibuprofen)** (`/?region=us&drugs=dipyrone,ibuprofen`) — Missing-label warning banner and one-click fallback to BR (ANVISA) with cross-region alias resolution (`Dipyrone` → `Dipirona`).
+
+---
+
 ## Overview & Stack
 
 - **Framework:** Next.js 16 (App Router, Route Handlers, native `fetch` caching with `revalidate: 86400`)
 - **Language:** TypeScript
 - **Styling:** Tailwind CSS v4 with editorial clinical typography (**Newsreader** + **IBM Plex Sans**)
+- **Testing:** `Vitest` (unit tests for matching, deduplication, shared risks, cross-sensitivity guards, and cross-region drug alias heuristics)
+- **UX Highlights:** Bilingual UI (`EN` / `PT-BR`), shareable URLs (`?region=...&drugs=...`), one-click US ↔ BR region fallback, match-tier filter pills, print/PDF clinical dossier export, and dynamic Open Graph preview (`opengraph-image.tsx`)
 - **Data Sources:**
   - **US (`US (FDA)`):**
     - **RxNorm REST API (NLM/NIH)** — active ingredient autocomplete, normalization, and `RxCUI` lookup
-    - **openFDA Drug Label API** — structured official FDA prescribing information (`drug_interactions`, `warnings` / `warnings_and_cautions`, `contraindications`, and `boxed_warning`)
+    - **openFDA Drug Label API** — structured official FDA prescribing information (`drug_interactions`, `warnings` / `warnings_and_cautions`, `contraindications`, `boxed_warning`, and `adverse_reactions`)
   - **BR (`BR (ANVISA)`):**
     - **ANVISA via Prescri API (`remedios.prescri.com.br/api/public/v1`)** — Brazilian medication/active-ingredient search (`/busca`) and structured *bula* sections (`/bulas/{slug}`)
 
@@ -27,22 +39,28 @@ A clinical web MVP for cross-checking drug interactions directly against officia
 The National Library of Medicine **discontinued the RxNav Drug Interaction API in January 2024**. Rather than relying on deprecated endpoints, proprietary commercial databases, or a custom database for this MVP, **RxCross** combines two active, authoritative public APIs:
 
 1. **RxNorm API (`/REST/drugs.json`, `/REST/approximateTerm.json`, and `/REST/rxcui/{id}/properties.json`)** — used strictly for drug name normalization and `RxCUI` resolution. Suggestions are filtered to pure active ingredients (`IN`) and multi-ingredient combinations (`MIN`), discarding dosage-form and packaged product types (`DFG`, `SCD`, `SBD`, `SCDG`, `SCDF`, `GPCK`, `BPCK`) for clean autocomplete and accurate openFDA matching.
-2. **openFDA Drug Label API (`/drug/label.json`)** — queried in parallel (`Promise.all`) for every selected medication. In addition to the structured labeling sections (`drug_interactions`, `contraindications`, `warnings`, `boxed_warning`), the backend extracts each drug's **Established Pharmacologic Class** (`openfda.pharm_class_epc`) to power two-tier interaction detection.
+2. **openFDA Drug Label API (`/drug/label.json`)** — queried in parallel (`Promise.all`) for every selected medication. In addition to the structured labeling sections (`drug_interactions`, `contraindications`, `warnings`, `boxed_warning`, `adverse_reactions`), the backend extracts each drug's **Established Pharmacologic Class** (`openfda.pharm_class_epc`) to power multi-tier interaction detection.
 
 All external requests use Next.js native server caching (`next: { revalidate: 86400 }`) to minimize latency and respect public API rate limits without requiring a database.
 
 ---
 
-## Two-Tier Interaction Detection
+## Multi-Tier Interaction Detection
 
-FDA prescribing information frequently warns about entire drug classes rather than listing every individual drug name. A literal-only check produces classic false negatives — for example, **Escitalopram + Ibuprofen** (bleeding risk) often does not mention `"ibuprofen"` or `"escitalopram"` by name, because FDA labels refer to **`NSAIDs`** and **`SSRIs`** instead.
+FDA and ANVISA prescribing information frequently warns about entire drug classes, shared physiological risks, or cross-sensitivity history rather than listing every individual drug name. A literal-only check produces classic false negatives — for example, **Escitalopram + Ibuprofen** (bleeding risk) often does not mention `"ibuprofen"` or `"escitalopram"` by name, because labels refer to **`NSAIDs`** and **`SSRIs`** instead.
 
-To address this, `POST /api/check` runs a two-tier cross-check across `drug_interactions`, `contraindications`, `warnings`, and `boxed_warning`:
+To address this, `POST /api/check` runs a four-tier pairwise cross-check across official label sections:
 
-1. **Tier 1 — Direct mention:** Scans Drug A's label for Drug B's normalized active ingredient, salt-stripped root (English and Portuguese), and generic/brand names (and vice versa) using accent- and case-insensitive word-boundary matching.
-2. **Tier 2 — Pharmacological class-level mention (`pharm_class_epc` / Portuguese class synonyms):** Strips the `[EPC]` tag from each drug's `openfda.pharm_class_epc` metadata (or ANVISA therapeutic class / active-ingredient class mapping in BR mode) and expands it to clinical acronyms and synonyms in `src/lib/pharm-classes.ts` — including English (`SSRI`, `NSAID`, `statin`, `MAOI`, `PPI`, etc.) and Portuguese (`ISRS`, `AINE`/`AINEs`, `anti-inflamatório não esteroidal`, `IMAO`, `inibidor da MAO`, `benzodiazepínico`, `opioide`, `anticoagulante`, `corticosteroide`, `IBP`, `estatina`, `betabloqueador`).
+1. **Tier 1 — Direct mention:** Bidirectional active-ingredient & salt-stripped matching (English and Portuguese, accent- and case-insensitive with word boundaries) with same-section deduplication that prefers detailed clinical sentences over highlights or TOC lines, displaying a `+N more in this section` indicator when additional occurrences are collapsed.
+2. **Tier 2 — Pharmacological class-level mention:** Extracts `openfda.pharm_class_epc` (or ANVISA therapeutic class / active-ingredient class mapping in BR mode) and expands it via `src/lib/pharm-classes.ts` into clinical acronyms and Portuguese/English synonyms (`NSAID`/`AINE`, `SSRI`/`ISRS`, `statin`/`estatina`, `MAOI`/`IMAO`, `PPI`/`IBP`, etc.).
+3. **Tier 3 — Shared additive risk:** Independent risk/pathway detection across both labels via `src/lib/shared-risks.ts` (e.g., QT prolongation, CYP450 overlap, hepatotoxicity, nephrotoxicity, serotonin syndrome, bleeding risk), tucked cleanly under an `Additional shared risks` toggle when primary direct or class hits already exist.
+4. **Tier 4 — Cross-sensitivity / history:** Sentence-bounded hypersensitivity/allergy context detection with false-positive guards that ignore unrelated parentheticals and neighboring section headers.
 
-Each pair reports whether findings are `direct`, `class`, `both`, or `none`, highlighting the exact matched term in context and displaying the triggering pharmacological class.
+Each pair highlights the exact matched term in context, surfaces the triggering pharmacological class or shared risk profile, and supports match-tier filter pills in the results dossier.
+
+### One-Click Region Fallback
+
+When a selected medication has no official label in the active region (for example, checking **Dipyrone** in `US (FDA)` mode), RxCross displays a missing-label warning banner with a one-click button to re-run the check in the alternate region (`US ↔ BR`). Cross-region drug name resolution in `src/lib/drug-aliases.ts` combines an explicit EN↔PT alias map (e.g., `Dipyrone` → `Dipirona`, `Acetaminophen` → `Paracetamol`, `Simvastatin` → `Sinvastatina`) with heuristic orthography and suffix rules (e.g., `-statin` ↔ `-statina`, `-mycin` ↔ `-micina`, `-ine` ↔ `-ina`) when an exact alias entry is not present.
 
 ---
 
@@ -50,7 +68,7 @@ Each pair reports whether findings are `direct`, `class`, `both`, or `none`, hig
 
 ### Route Handlers
 - `GET /api/drugs?q=...&region=us|br` — Proxies RxNorm (`region=us`, default) filtering strictly to `IN` and `MIN` concepts, or Prescri's ANVISA `/busca` endpoint (`region=br`, minimum 3 characters, 400ms client debounce).
-- `POST /api/check` — Accepts `{ region?: "us" | "br", drugs }` (2–8 drugs), fetches FDA labels from openFDA or ANVISA *bulas* from Prescri in parallel, performs bidirectional two-tier pairwise cross-checking, extracts sentence-aware excerpts, flags `boxed_warning` notices, and returns structured error states for missing labels (`404`), missing `PRESCRI_API_KEY` (`503`), or rate limits (`429`).
+- `POST /api/check` — Accepts `{ region?: "us" | "br", drugs }` (2–8 drugs), fetches FDA labels from openFDA or ANVISA *bulas* from Prescri in parallel, performs bidirectional multi-tier pairwise cross-checking, extracts sentence-aware deduplicated excerpts, flags `boxed_warning` notices, and returns structured error states for missing labels (`404`), missing `PRESCRI_API_KEY` (`503`), or rate limits (`429`).
 
 ### Project Structure
 
@@ -58,26 +76,37 @@ Each pair reports whether findings are `direct`, `class`, `both`, or `none`, hig
 src/
 ├── app/
 │   ├── api/
-│   │   ├── drugs/route.ts      # GET /api/drugs?q=...&region=us|br (RxNorm / Prescri ANVISA)
-│   │   └── check/route.ts      # POST /api/check (openFDA / ANVISA bula cross-checker)
-│   ├── globals.css             # Clinical palette tokens and base styles
-│   ├── layout.tsx              # Newsreader + IBM Plex Sans fonts and metadata
-│   └── page.tsx                # Main checker workspace
+│   │   ├── drugs/route.ts         # GET /api/drugs?q=...&region=us|br (RxNorm / Prescri ANVISA)
+│   │   └── check/route.ts         # POST /api/check (openFDA / ANVISA bula cross-checker)
+│   ├── globals.css                # Clinical palette tokens, print rules, and base styles
+│   ├── icon.svg                   # Application favicon / brand mark
+│   ├── layout.tsx                 # Newsreader + IBM Plex Sans fonts and metadataBase
+│   ├── opengraph-image.tsx        # Dynamic Open Graph preview image (1200×630)
+│   ├── page.tsx                   # Main checker workspace
+│   └── twitter-image.tsx          # Dynamic Twitter/X summary card image
 ├── components/
-│   ├── DisclaimerBar.tsx       # Dynamic US/BR educational disclaimer footer
-│   ├── DrugSearchInput.tsx     # Keyboard-accessible RxNorm / ANVISA autocomplete
-│   ├── HighlightedExcerpt.tsx  # Accent-insensitive term highlighting inside label excerpts
-│   ├── InteractionChecker.tsx  # Selected chips, region-aware examples, check trigger
-│   ├── RegionToggle.tsx        # Compact segmented US (FDA) | BR (ANVISA) switcher
-│   ├── ResultsDossier.tsx      # Summary ledger, Boxed Warnings, pairwise dossier
-│   └── RxCrossWorkspace.tsx    # Top-level region state, URL sync, header & layout
+│   ├── DisclaimerBar.tsx          # Dynamic US/BR educational disclaimer footer
+│   ├── DrugSearchInput.tsx        # Keyboard-accessible RxNorm / ANVISA autocomplete
+│   ├── HighlightedExcerpt.tsx     # Accent-insensitive term highlighting inside label excerpts
+│   ├── InteractionChecker.tsx     # Selected chips, region-aware examples, check trigger
+│   ├── RegionToggle.tsx           # Compact segmented US (FDA) | BR (ANVISA) switcher
+│   ├── ResultsDossier.tsx         # Summary ledger, tier filter pills, print/PDF dossier, Boxed Warnings
+│   └── RxCrossWorkspace.tsx       # Top-level region state, URL sync, fallback banner & layout
 └── lib/
-    ├── interactions.ts         # Two-tier cross-check (direct + class) and excerpts
-    ├── openfda.ts              # openFDA client + EPC extraction (revalidate: 86400)
-    ├── pharm-classes.ts        # EPC & Portuguese class normalization and synonym map
-    ├── prescri.ts              # Prescri ANVISA API client (/busca & /bulas/{slug})
-    ├── rxnorm.ts               # RxNorm client and IN/MIN filtering
-    └── types.ts                # Shared TypeScript interfaces
+    ├── __tests__/
+    │   ├── drug-aliases.test.ts   # Unit tests for EN↔PT drug alias map & heuristics
+    │   └── matching.test.ts       # Unit tests for multi-tier matching, dedup & guards
+    ├── drug-aliases.ts            # Cross-region EN↔PT alias map and orthography heuristics
+    ├── i18n.ts                    # Bilingual EN / PT-BR UI copy dictionary
+    ├── interactions.ts            # Multi-tier cross-check engine, dedup & excerpt extraction
+    ├── openfda.ts                 # openFDA client + EPC extraction (revalidate: 86400)
+    ├── pharm-classes.ts           # EPC & Portuguese class normalization and synonym map
+    ├── prescri.ts                 # Prescri ANVISA API client (/busca & /bulas/{slug})
+    ├── rxnorm.ts                  # RxNorm client and IN/MIN filtering
+    ├── share-url.ts               # Shareable ?region=...&drugs=... URL parsing & serialization
+    ├── shared-risks.ts            # Shared additive risk & pathway profiles (EN / PT-BR)
+    ├── social-image.tsx           # Shared ImageResponse layout for OG / Twitter previews
+    └── types.ts                   # Shared TypeScript interfaces
 ```
 
 ---
@@ -103,9 +132,10 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-To verify the production build:
+To run the unit test suite (`Vitest`) and verify the production build:
 
 ```bash
+npm test
 npm run build
 npm run start
 ```
@@ -114,19 +144,20 @@ npm run start
 
 ## Environment Variables
 
-Copy `.env.example` to `.env.local` to configure API keys for local development (never commit `.env.local` or real keys):
+Copy `.env.example` to `.env.local` to configure environment variables for local development (never commit `.env.local` or real keys):
 
 | Variable | Required | Description |
 | --- | --- | --- |
 | `OPENFDA_API_KEY` | No | Free API key from [openFDA](https://open.fda.gov/apis/authentication/). US mode works without a key at 1,000 requests/day; adding a key increases the limit to 120,000 requests/day. |
 | `PRESCRI_API_KEY` | For `BR (ANVISA)` | API key from [Prescri](https://remedios.prescri.com.br) sent via the `x-api-key` header for Brazilian ANVISA medication search and *bula* retrieval. |
+| `NEXT_PUBLIC_SITE_URL` | No | Canonical public site URL (e.g., `https://your-domain.com`) used for Next.js `metadataBase` and Open Graph / Twitter social preview URLs in `src/app/layout.tsx`. Defaults to `http://localhost:3000` when unset. |
 
 ---
 
 ## Deploying to Vercel
 
 1. Push this repository to GitHub and import it in Vercel.
-2. Add `PRESCRI_API_KEY` (required for **BR / ANVISA** mode) and optionally `OPENFDA_API_KEY` under **Project Settings → Environment Variables**.
+2. Add `PRESCRI_API_KEY` (required for **BR / ANVISA** mode), and optionally `OPENFDA_API_KEY` and `NEXT_PUBLIC_SITE_URL`, under **Project Settings → Environment Variables**.
 3. Deploy — no database or additional infrastructure is required.
 
 ---

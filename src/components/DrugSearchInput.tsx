@@ -4,6 +4,19 @@ import { useEffect, useId, useRef, useState } from "react";
 import { translations } from "@/lib/i18n";
 import type { DrugSuggestion, Region, SelectedDrug } from "@/lib/types";
 
+const MAX_CACHE_ENTRIES = 100;
+const drugSearchCache = new Map<string, DrugSuggestion[]>();
+
+function setCachedSuggestions(key: string, items: DrugSuggestion[]) {
+  if (drugSearchCache.size >= MAX_CACHE_ENTRIES && !drugSearchCache.has(key)) {
+    const oldestKey = drugSearchCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      drugSearchCache.delete(oldestKey);
+    }
+  }
+  drugSearchCache.set(key, items);
+}
+
 interface DrugSearchInputProps {
   region: Region;
   selectedDrugs: SelectedDrug[];
@@ -49,8 +62,13 @@ export function DrugSearchInput({
 
   // Debounced search against GET /api/drugs?q=...&region=us|br
   useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed.length < minQueryLength) {
+    const normalizedQuery = query.trim().toLowerCase();
+    if (normalizedQuery.length < minQueryLength) {
+      return;
+    }
+
+    const cacheKey = `${region}:${normalizedQuery}`;
+    if (drugSearchCache.has(cacheKey)) {
       return;
     }
 
@@ -61,7 +79,7 @@ export function DrugSearchInput({
 
       try {
         const res = await fetch(
-          `/api/drugs?q=${encodeURIComponent(trimmed)}&region=${region}`,
+          `/api/drugs?q=${encodeURIComponent(normalizedQuery)}&region=${region}`,
           { signal: controller.signal }
         );
         const data = (await res.json()) as {
@@ -77,6 +95,7 @@ export function DrugSearchInput({
         }
 
         const list = data.suggestions ?? [];
+        setCachedSuggestions(cacheKey, list);
         setSuggestions(list);
         setActiveIndex(list.length > 0 ? 0 : -1);
         setIsOpen(true);
@@ -190,12 +209,23 @@ export function DrugSearchInput({
           onChange={(e) => {
             const nextValue = e.target.value;
             setQuery(nextValue);
-            if (nextValue.trim().length < minQueryLength) {
+            const normalizedNext = nextValue.trim().toLowerCase();
+            if (normalizedNext.length < minQueryLength) {
               setSuggestions([]);
               setIsOpen(false);
               setIsLoading(false);
               setErrorMessage(null);
               setActiveIndex(-1);
+              return;
+            }
+
+            const cached = drugSearchCache.get(`${region}:${normalizedNext}`);
+            if (cached) {
+              setSuggestions(cached);
+              setErrorMessage(null);
+              setIsLoading(false);
+              setActiveIndex(cached.length > 0 ? 0 : -1);
+              setIsOpen(true);
             }
           }}
           onFocus={() => {

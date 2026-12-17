@@ -12,7 +12,7 @@ import type {
 } from "./types";
 
 const PRESCRI_BASE_URL = "https://remedios.prescri.com.br/api/public/v1";
-const CACHE_TTL_SECONDS = 86400;
+const CACHE_TTL_SECONDS = 86400 * 7;
 
 export type PrescriErrorCode =
   | "MISSING_API_KEY"
@@ -175,11 +175,11 @@ function extractSearchCandidateItems(payload: unknown): Record<string, unknown>[
 
 /**
  * Searches Brazilian ANVISA medications/active ingredients via Prescri Public API.
- * Rate-limit friendly: requires >= 3 characters and caches responses for 24h.
+ * Rate-limit friendly: requires >= 3 characters and caches responses for 7 days.
  */
 export async function searchPrescriDrugs(query: string): Promise<DrugSuggestion[]> {
-  const trimmed = query.trim();
-  if (trimmed.length < 3) {
+  const normalizedQuery = query.trim().toLowerCase();
+  if (normalizedQuery.length < 3) {
     return [];
   }
 
@@ -192,7 +192,7 @@ export async function searchPrescriDrugs(query: string): Promise<DrugSuggestion[
     );
   }
 
-  const url = `${PRESCRI_BASE_URL}/busca?q=${encodeURIComponent(trimmed)}&limite=10`;
+  const url = `${PRESCRI_BASE_URL}/busca?q=${encodeURIComponent(normalizedQuery)}&limite=10`;
   const response = await fetch(url, {
     headers: {
       Accept: "application/json",
@@ -294,7 +294,7 @@ export async function searchPrescriDrugs(query: string): Promise<DrugSuggestion[
     });
   }
 
-  const foldedQuery = foldDiacritics(trimmed).toLowerCase();
+  const foldedQuery = foldDiacritics(normalizedQuery);
   suggestions.sort((a, b) => {
     const aKey = foldDiacritics(a.normalizedName);
     const bKey = foldDiacritics(b.normalizedName);
@@ -391,7 +391,8 @@ async function requestBulaBySlug(
   slug: string,
   apiKey: string
 ): Promise<{ status: number; data: unknown | null }> {
-  const url = `${PRESCRI_BASE_URL}/bulas/${encodeURIComponent(slug)}`;
+  const normalizedSlug = slug.trim().toLowerCase();
+  const url = `${PRESCRI_BASE_URL}/bulas/${encodeURIComponent(normalizedSlug)}`;
   const response = await fetch(url, {
     headers: {
       Accept: "application/json",

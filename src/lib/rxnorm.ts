@@ -1,7 +1,7 @@
 import type { DrugSuggestion } from "./types";
 
 const RXNORM_BASE_URL = "https://rxnav.nlm.nih.gov/REST";
-const CACHE_TTL_SECONDS = 86400;
+const CACHE_TTL_SECONDS = 86400 * 7;
 
 /**
  * Only accept pure active ingredients (IN) and multi-ingredient combinations (MIN).
@@ -162,17 +162,17 @@ async function resolveRxcuiProperties(
  * combinations (`MIN`), discarding dosage-form groups (`DFG`, `SCD`, `SBD`, `GPCK`, `BPCK`, etc.).
  */
 export async function searchRxNormDrugs(query: string): Promise<DrugSuggestion[]> {
-  const trimmed = query.trim();
-  if (trimmed.length < 2) {
+  const normalizedQuery = query.trim().toLowerCase();
+  if (normalizedQuery.length < 2) {
     return [];
   }
 
-  const drugsUrl = `${RXNORM_BASE_URL}/drugs.json?name=${encodeURIComponent(trimmed)}`;
+  const drugsUrl = `${RXNORM_BASE_URL}/drugs.json?name=${encodeURIComponent(normalizedQuery)}`;
   const approxUrl = `${RXNORM_BASE_URL}/approximateTerm.json?term=${encodeURIComponent(
-    trimmed
+    normalizedQuery
   )}&maxEntries=25`;
 
-  // Query both RxNorm endpoints in parallel (cached 24h via Next.js fetch cache)
+  // Query both RxNorm endpoints in parallel (cached 7d via Next.js fetch cache)
   const [drugsData, approxData] = await Promise.all([
     fetchRxNormJson<RxNormDrugsResponse>(drugsUrl),
     fetchRxNormJson<RxNormApproximateResponse>(approxUrl),
@@ -234,7 +234,7 @@ export async function searchRxNormDrugs(query: string): Promise<DrugSuggestion[]
   }
 
   // 3. Sort: exact match -> prefix match -> IN before MIN -> shorter name -> alphabetical
-  const lowerQuery = trimmed.toLowerCase();
+  const lowerQuery = normalizedQuery;
   collected.sort((a, b) => {
     const aExact = a.normalizedName === lowerQuery ? 0 : 1;
     const bExact = b.normalizedName === lowerQuery ? 0 : 1;

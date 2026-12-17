@@ -3,7 +3,7 @@ import { stripSaltSuffix } from "./rxnorm";
 import type { DrugLabelRecord, SelectedDrug } from "./types";
 
 const OPENFDA_BASE_URL = "https://api.fda.gov/drug/label.json";
-const CACHE_TTL_SECONDS = 86400;
+const CACHE_TTL_SECONDS = 86400 * 7;
 
 interface OpenFdaLabelResult {
   set_id?: string;
@@ -31,7 +31,7 @@ interface OpenFdaResponse {
 }
 
 function sanitizeFdaQueryValue(value: string): string {
-  return value.replace(/["\\]/g, "").trim();
+  return value.replace(/["\\]/g, "").trim().toLowerCase();
 }
 
 function buildOpenFdaUrl(searchExpression: string): string {

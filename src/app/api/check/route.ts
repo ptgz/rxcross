@@ -16,6 +16,7 @@ interface CheckRequestBody {
 }
 
 const MAX_DRUGS_PER_CHECK = 8;
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 
 function parseRegion(raw?: string): Region {
   return raw?.toLowerCase() === "br" ? "br" : "us";
@@ -29,7 +30,7 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json(
       { error: "Invalid request body. Send a JSON payload with a list of drugs." },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
   if (!Array.isArray(body.drugs) || body.drugs.length < 2) {
     return NextResponse.json(
       { error: "Select at least 2 medications to check for interactions." },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest) {
       {
         error: `Select up to ${MAX_DRUGS_PER_CHECK} medications per check.`,
       },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -58,7 +59,7 @@ export async function POST(request: NextRequest) {
           "ANVISA (BR) interaction checking requires PRESCRI_API_KEY to be configured on the server.",
         code: "MISSING_API_KEY",
       },
-      { status: 503 }
+      { status: 503, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -85,7 +86,7 @@ export async function POST(request: NextRequest) {
   if (drugs.length < 2) {
     return NextResponse.json(
       { error: "Provide at least 2 distinct medications to cross-check." },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -102,7 +103,10 @@ export async function POST(request: NextRequest) {
         ? 429
         : 200;
 
-    return NextResponse.json(report, { status: statusCode });
+    return NextResponse.json(report, {
+      status: statusCode,
+      headers: statusCode >= 400 ? NO_STORE_HEADERS : undefined,
+    });
   } catch (error) {
     const message =
       error instanceof Error
@@ -116,7 +120,7 @@ export async function POST(request: NextRequest) {
         error: "Unable to complete the interaction check right now.",
         details: message,
       },
-      { status: 502 }
+      { status: 502, headers: NO_STORE_HEADERS }
     );
   }
 }

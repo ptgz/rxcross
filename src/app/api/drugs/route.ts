@@ -3,26 +3,40 @@ import { PrescriApiError, searchPrescriDrugs } from "@/lib/prescri";
 import { searchRxNormDrugs } from "@/lib/rxnorm";
 import type { Region } from "@/lib/types";
 
+const SUCCESS_CACHE_CONTROL =
+  "public, s-maxage=86400, stale-while-revalidate=604800";
+const ERROR_CACHE_CONTROL = "no-store";
+
 function parseRegion(raw: string | null): Region {
   return raw?.toLowerCase() === "br" ? "br" : "us";
 }
 
 export async function GET(request: NextRequest) {
-  const query = request.nextUrl.searchParams.get("q")?.trim() ?? "";
+  const query = (request.nextUrl.searchParams.get("q") ?? "").trim().toLowerCase();
   const region = parseRegion(request.nextUrl.searchParams.get("region"));
   const minLength = region === "br" ? 3 : 2;
 
   if (query.length < minLength) {
     return NextResponse.json(
       { suggestions: [], query, region },
-      { status: 200 }
+      {
+        status: 200,
+        headers: {
+          "Cache-Control": SUCCESS_CACHE_CONTROL,
+        },
+      }
     );
   }
 
   if (query.length > 80) {
     return NextResponse.json(
       { error: "Search query is too long. Enter only the drug name." },
-      { status: 400 }
+      {
+        status: 400,
+        headers: {
+          "Cache-Control": ERROR_CACHE_CONTROL,
+        },
+      }
     );
   }
 
@@ -39,7 +53,7 @@ export async function GET(request: NextRequest) {
         {
           status: 200,
           headers: {
-            "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=3600",
+            "Cache-Control": SUCCESS_CACHE_CONTROL,
           },
         }
       );
@@ -51,7 +65,12 @@ export async function GET(request: NextRequest) {
             code: error.code,
             suggestions: [],
           },
-          { status: error.statusCode }
+          {
+            status: error.statusCode,
+            headers: {
+              "Cache-Control": ERROR_CACHE_CONTROL,
+            },
+          }
         );
       }
 
@@ -66,7 +85,12 @@ export async function GET(request: NextRequest) {
           details: message,
           suggestions: [],
         },
-        { status: 502 }
+        {
+          status: 502,
+          headers: {
+            "Cache-Control": ERROR_CACHE_CONTROL,
+          },
+        }
       );
     }
   }
@@ -84,7 +108,7 @@ export async function GET(request: NextRequest) {
       {
         status: 200,
         headers: {
-          "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=3600",
+          "Cache-Control": SUCCESS_CACHE_CONTROL,
         },
       }
     );
@@ -100,7 +124,12 @@ export async function GET(request: NextRequest) {
         details: message,
         suggestions: [],
       },
-      { status: 502 }
+      {
+        status: 502,
+        headers: {
+          "Cache-Control": ERROR_CACHE_CONTROL,
+        },
+      }
     );
   }
 }

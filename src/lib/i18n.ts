@@ -64,6 +64,16 @@ export interface TranslationDictionary {
     boxedWarningsSubtitle: string;
     boxedWarningCardBadge: string;
     pairwiseHeading: string;
+    filters: {
+      ariaLabel: string;
+      all: string;
+      direct: string;
+      class: string;
+      shared_risk: string;
+      cross_sensitivity: string;
+      emptyMessage: string;
+      showAll: string;
+    };
     pairSubtitleBr: string;
     pairSubtitleUs: (rxcuiA: string, rxcuiB: string) => string;
     badges: {
@@ -197,6 +207,16 @@ export const translations: Record<Region, TranslationDictionary> = {
       boxedWarningsSubtitle: "Highest-level safety notice on official label",
       boxedWarningCardBadge: "Boxed Warning — FDA",
       pairwiseHeading: "Pairwise label analysis",
+      filters: {
+        ariaLabel: "Filter pairs by match tier",
+        all: "All",
+        direct: "Direct",
+        class: "Class",
+        shared_risk: "Shared risk",
+        cross_sensitivity: "Cross-sensitivity",
+        emptyMessage: "No pairs match this filter.",
+        showAll: "Show all",
+      },
       pairSubtitleBr: "ANVISA official bula cross-reference",
       pairSubtitleUs: (rxcuiA, rxcuiB) =>
         `RxCUI ${rxcuiA || "—"} and ${rxcuiB || "—"}`,
@@ -357,6 +377,16 @@ export const translations: Record<Region, TranslationDictionary> = {
         "Aviso de segurança de nível mais alto na bula oficial",
       boxedWarningCardBadge: "Alerta em Destaque — ANVISA",
       pairwiseHeading: "Análise par a par das bulas",
+      filters: {
+        ariaLabel: "Filtrar pares por nível de menção",
+        all: "Todos",
+        direct: "Direta",
+        class: "Classe",
+        shared_risk: "Risco compartilhado",
+        cross_sensitivity: "Sensibilidade cruzada",
+        emptyMessage: "Nenhum par corresponde a este filtro.",
+        showAll: "Mostrar todos",
+      },
       pairSubtitleBr: "Referência cruzada em bula oficial ANVISA",
       pairSubtitleUs: (rxcuiA, rxcuiB) =>
         `RxCUI ${rxcuiA || "—"} e ${rxcuiB || "—"}`,

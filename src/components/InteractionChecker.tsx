@@ -601,6 +601,7 @@ export function InteractionChecker({
       {/* Results Dossier */}
       {report && (
         <ResultsDossier
+          key={`${region}-${report.checkedAt}`}
           report={report}
           onRegionFallback={onRegionFallback ? handleRegionFallback : undefined}
           isSwitchingRegion={isSwitchingRegion}

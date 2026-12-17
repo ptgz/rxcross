@@ -5,11 +5,14 @@ import { translations, type TranslationDictionary } from "@/lib/i18n";
 import { buildShareUrl } from "@/lib/share-url";
 import type {
   CheckInteractionsResponse,
+  ExcerptMatchType,
   LabelExcerptMatch,
   PairInteractionResult,
   Region,
 } from "@/lib/types";
 import { HighlightedExcerpt } from "./HighlightedExcerpt";
+
+type TierFilter = "all" | ExcerptMatchType;
 
 interface ResultsDossierProps {
   report: CheckInteractionsResponse;
@@ -102,6 +105,7 @@ export function ResultsDossier({
   const [expandedSharedRisks, setExpandedSharedRisks] = useState<
     Record<string, boolean>
   >({});
+  const [activeFilter, setActiveFilter] = useState<TierFilter>("all");
   const [copiedLink, setCopiedLink] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -127,6 +131,51 @@ export function ResultsDossier({
 
   const drugsWithBoxed = report.drugs.filter((d) => d.hasBoxedWarning);
   const missingDrugs = report.drugs.filter((d) => !d.foundInOpenFda);
+
+  const filterOptions: Array<{
+    id: TierFilter;
+    label: string;
+    count: number;
+  }> = [
+    { id: "all", label: t.filters.all, count: report.pairs.length },
+    {
+      id: "direct",
+      label: t.filters.direct,
+      count: report.pairs.filter((p) =>
+        p.matches.some((m) => m.matchType === "direct")
+      ).length,
+    },
+    {
+      id: "class",
+      label: t.filters.class,
+      count: report.pairs.filter((p) =>
+        p.matches.some((m) => m.matchType === "class")
+      ).length,
+    },
+    {
+      id: "shared_risk",
+      label: t.filters.shared_risk,
+      count: report.pairs.filter((p) =>
+        p.matches.some((m) => m.matchType === "shared_risk")
+      ).length,
+    },
+    {
+      id: "cross_sensitivity",
+      label: t.filters.cross_sensitivity,
+      count: report.pairs.filter((p) =>
+        p.matches.some((m) => m.matchType === "cross_sensitivity")
+      ).length,
+    },
+  ];
+  const visibleFilterOptions = filterOptions.filter(
+    (opt) => opt.id === "all" || opt.count > 0
+  );
+  const filteredPairs =
+    activeFilter === "all"
+      ? report.pairs
+      : report.pairs.filter((pair) =>
+          pair.matches.some((m) => m.matchType === activeFilter)
+        );
 
   useEffect(() => {
     return () => {
@@ -438,8 +487,9 @@ export function ResultsDossier({
         )}
       </div>
 
-      {/* 1. Clinical Summary Ledger */}
-      <div className="flex flex-col gap-6 border-b border-border pb-6 lg:flex-row lg:items-end lg:justify-between print:flex-row print:items-end print:justify-between print:pb-3">
+      {/* 1. Clinical Summary Ledger & Tier Filter Bar */}
+      <div>
+        <div className="flex flex-col gap-6 border-b border-border pb-6 lg:flex-row lg:items-end lg:justify-between print:flex-row print:items-end print:justify-between print:pb-3">
         <div className="min-w-0 max-w-xl">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="font-serif text-2xl font-medium tracking-tight text-ink">
@@ -559,6 +609,42 @@ export function ResultsDossier({
             </dd>
           </div>
         </dl>
+        </div>
+
+        {/* Compact Tier Filter Pill Bar */}
+        {report.pairs.length > 0 && (
+          <div
+            role="group"
+            aria-label={t.filters.ariaLabel}
+            className="mt-4 flex flex-wrap items-center gap-2 print:hidden"
+          >
+            {visibleFilterOptions.map((option) => {
+              const isActive = activeFilter === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => setActiveFilter(option.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    isActive
+                      ? "border-ink bg-ink text-surface"
+                      : "border-border bg-surface text-muted hover:border-border-strong hover:bg-paper hover:text-ink"
+                  }`}
+                >
+                  <span>{option.label}</span>
+                  <span
+                    className={`tabular-nums ${
+                      isActive ? "text-surface/80" : "text-muted/80"
+                    }`}
+                  >
+                    ({option.count})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 2. Missing / Rate-limit notices */}
@@ -651,157 +737,178 @@ export function ResultsDossier({
         </h3>
 
         <div className="space-y-5">
-          {report.pairs.map((pair) => (
-            <article
-              key={pair.pairId}
-              className={`rounded-md border bg-surface ${
-                pair.matches.length === 0 ? "print-card" : ""
-              } ${
-                pair.matchType === "direct" || pair.matchType === "both"
-                  ? "border-crimson-border"
-                  : pair.matchType === "class"
-                    ? "border-amber-border"
-                    : pair.matchType === "shared_risk"
-                      ? "border-orange-300/80"
-                      : pair.matchType === "cross_sensitivity"
-                        ? "border-slate-300/80"
-                        : "border-border"
-              }`}
-            >
-              <header className="print-keep-with-next flex flex-col gap-2 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between print:flex-row print:items-center print:justify-between">
-                <div>
-                  <h4 className="font-serif text-xl font-medium text-ink">
-                    {pair.drugA.name}{" "}
-                    <span className="font-sans text-sm font-normal text-muted">
-                      +
-                    </span>{" "}
-                    {pair.drugB.name}
-                  </h4>
-                  <p className="mt-0.5 text-xs text-muted tabular-nums">
-                    {isBr
-                      ? t.pairSubtitleBr
-                      : t.pairSubtitleUs(
-                          pair.drugA.rxcui || "—",
-                          pair.drugB.rxcui || "—"
-                        )}
-                  </p>
-                </div>
+          {filteredPairs.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-paper/60 px-5 py-4 text-sm text-muted">
+              <p>{t.filters.emptyMessage}</p>
+              <button
+                type="button"
+                onClick={() => setActiveFilter("all")}
+                className="rounded-sm border border-border bg-surface px-3 py-1 text-xs font-medium text-ink transition-colors hover:border-border-strong hover:bg-paper"
+              >
+                {t.filters.showAll}
+              </button>
+            </div>
+          ) : (
+            filteredPairs.map((pair) => {
+              const visibleMatches =
+                activeFilter === "all"
+                  ? pair.matches
+                  : pair.matches.filter((m) => m.matchType === activeFilter);
 
-                <PairStatusBadge pair={pair} t={t} />
-              </header>
+              return (
+                <article
+                  key={pair.pairId}
+                  className={`rounded-md border bg-surface ${
+                    visibleMatches.length === 0 ? "print-card" : ""
+                  } ${
+                    pair.matchType === "direct" || pair.matchType === "both"
+                      ? "border-crimson-border"
+                      : pair.matchType === "class"
+                        ? "border-amber-border"
+                        : pair.matchType === "shared_risk"
+                          ? "border-orange-300/80"
+                          : pair.matchType === "cross_sensitivity"
+                            ? "border-slate-300/80"
+                            : "border-border"
+                  }`}
+                >
+                  <header className="print-keep-with-next flex flex-col gap-2 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between print:flex-row print:items-center print:justify-between">
+                    <div>
+                      <h4 className="font-serif text-xl font-medium text-ink">
+                        {pair.drugA.name}{" "}
+                        <span className="font-sans text-sm font-normal text-muted">
+                          +
+                        </span>{" "}
+                        {pair.drugB.name}
+                      </h4>
+                      <p className="mt-0.5 text-xs text-muted tabular-nums">
+                        {isBr
+                          ? t.pairSubtitleBr
+                          : t.pairSubtitleUs(
+                              pair.drugA.rxcui || "—",
+                              pair.drugB.rxcui || "—"
+                            )}
+                      </p>
+                    </div>
 
-              <div className="px-5 py-4">
-                {pair.matches.length > 0 ? (
-                  (() => {
-                    const hasPrimaryDirectOrClass = pair.matches.some(
-                      (m) => m.matchType === "direct" || m.matchType === "class"
-                    );
-                    const primaryMatches = hasPrimaryDirectOrClass
-                      ? pair.matches.filter(
-                          (m) => m.matchType !== "shared_risk"
-                        )
-                      : pair.matches;
-                    const collapsedSharedRisks = hasPrimaryDirectOrClass
-                      ? pair.matches.filter(
-                          (m) => m.matchType === "shared_risk"
-                        )
-                      : [];
-                    const sharedRiskToggleKey = `${report.checkedAt}-${pair.pairId}-shared-risks`;
-                    const areSharedRisksOpen = Boolean(
-                      expandedSharedRisks[sharedRiskToggleKey]
-                    );
+                    <PairStatusBadge pair={pair} t={t} />
+                  </header>
 
-                    return (
-                      <div>
-                        <div className="divide-y divide-border/80">
-                          {primaryMatches.map((match, idx) =>
-                            renderMatchItem(pair.pairId, match, idx)
-                          )}
-                        </div>
+                  <div className="px-5 py-4">
+                    {visibleMatches.length > 0 ? (
+                      (() => {
+                        const hasPrimaryDirectOrClass = visibleMatches.some(
+                          (m) =>
+                            m.matchType === "direct" || m.matchType === "class"
+                        );
+                        const primaryMatches = hasPrimaryDirectOrClass
+                          ? visibleMatches.filter(
+                              (m) => m.matchType !== "shared_risk"
+                            )
+                          : visibleMatches;
+                        const collapsedSharedRisks = hasPrimaryDirectOrClass
+                          ? visibleMatches.filter(
+                              (m) => m.matchType === "shared_risk"
+                            )
+                          : [];
+                        const sharedRiskToggleKey = `${report.checkedAt}-${pair.pairId}-shared-risks`;
+                        const areSharedRisksOpen = Boolean(
+                          expandedSharedRisks[sharedRiskToggleKey]
+                        );
 
-                        {collapsedSharedRisks.length > 0 && (
-                          <div className="mt-4 border-t border-border/80 pt-3">
-                            <button
-                              type="button"
-                              aria-expanded={areSharedRisksOpen}
-                              onClick={() =>
-                                toggleSharedRisks(sharedRiskToggleKey)
-                              }
-                              className="inline-flex items-center gap-2 rounded-sm border border-orange-200/90 bg-orange-50/60 px-2.5 py-1 text-xs font-medium text-orange-900 transition-colors hover:border-orange-300 hover:bg-orange-50 print:hidden"
-                            >
-                              <svg
-                                aria-hidden="true"
-                                viewBox="0 0 16 16"
-                                fill="none"
-                                className={`h-3.5 w-3.5 transition-transform ${
-                                  areSharedRisksOpen ? "rotate-90" : ""
-                                }`}
-                              >
-                                <path
-                                  d="M6 4l4 4-4 4"
-                                  stroke="currentColor"
-                                  strokeWidth="1.5"
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                />
-                              </svg>
-                              <span>
-                                {t.additionalSharedRisks(
-                                  collapsedSharedRisks.length
-                                )}
-                              </span>
-                            </button>
-
-                            <p className="print-keep-with-next hidden text-xs font-semibold text-orange-900 print:block">
-                              {t.additionalSharedRisks(
-                                collapsedSharedRisks.length
-                              )}
-                            </p>
-
-                            <div
-                              className={`mt-4 divide-y divide-border/80 print:mt-3 ${
-                                areSharedRisksOpen
-                                  ? "block"
-                                  : "hidden print:block"
-                              }`}
-                            >
-                              {collapsedSharedRisks.map((match, idx) =>
-                                renderMatchItem(
-                                  `${pair.pairId}-shared`,
-                                  match,
-                                  idx
-                                )
+                        return (
+                          <div>
+                            <div className="divide-y divide-border/80">
+                              {primaryMatches.map((match, idx) =>
+                                renderMatchItem(pair.pairId, match, idx)
                               )}
                             </div>
+
+                            {collapsedSharedRisks.length > 0 && (
+                              <div className="mt-4 border-t border-border/80 pt-3">
+                                <button
+                                  type="button"
+                                  aria-expanded={areSharedRisksOpen}
+                                  onClick={() =>
+                                    toggleSharedRisks(sharedRiskToggleKey)
+                                  }
+                                  className="inline-flex items-center gap-2 rounded-sm border border-orange-200/90 bg-orange-50/60 px-2.5 py-1 text-xs font-medium text-orange-900 transition-colors hover:border-orange-300 hover:bg-orange-50 print:hidden"
+                                >
+                                  <svg
+                                    aria-hidden="true"
+                                    viewBox="0 0 16 16"
+                                    fill="none"
+                                    className={`h-3.5 w-3.5 transition-transform ${
+                                      areSharedRisksOpen ? "rotate-90" : ""
+                                    }`}
+                                  >
+                                    <path
+                                      d="M6 4l4 4-4 4"
+                                      stroke="currentColor"
+                                      strokeWidth="1.5"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                    />
+                                  </svg>
+                                  <span>
+                                    {t.additionalSharedRisks(
+                                      collapsedSharedRisks.length
+                                    )}
+                                  </span>
+                                </button>
+
+                                <p className="print-keep-with-next hidden text-xs font-semibold text-orange-900 print:block">
+                                  {t.additionalSharedRisks(
+                                    collapsedSharedRisks.length
+                                  )}
+                                </p>
+
+                                <div
+                                  className={`mt-4 divide-y divide-border/80 print:mt-3 ${
+                                    areSharedRisksOpen
+                                      ? "block"
+                                      : "hidden print:block"
+                                  }`}
+                                >
+                                  {collapsedSharedRisks.map((match, idx) =>
+                                    renderMatchItem(
+                                      `${pair.pairId}-shared`,
+                                      match,
+                                      idx
+                                    )
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })()
-                ) : pair.status === "incomplete_data" ? (
-                  <p className="max-w-[68ch] text-sm leading-relaxed text-muted">
-                    {t.incompletePairBefore}{" "}
-                    <span className="font-medium text-ink">
-                      {pair.missingLabels.join(t.joinAnd)}
-                    </span>{" "}
-                    {t.incompletePairAfter}
-                  </p>
-                ) : (
-                  <p className="max-w-[68ch] text-sm leading-relaxed text-muted">
-                    {t.noMentionBefore}{" "}
-                    <span className="font-medium text-ink">
-                      {pair.drugA.name}
-                    </span>{" "}
-                    {t.noMentionBetween}{" "}
-                    <span className="font-medium text-ink">
-                      {pair.drugB.name}
-                    </span>{" "}
-                    {t.noMentionAfter}
-                  </p>
-                )}
-              </div>
-            </article>
-          ))}
+                        );
+                      })()
+                    ) : pair.status === "incomplete_data" ? (
+                      <p className="max-w-[68ch] text-sm leading-relaxed text-muted">
+                        {t.incompletePairBefore}{" "}
+                        <span className="font-medium text-ink">
+                          {pair.missingLabels.join(t.joinAnd)}
+                        </span>{" "}
+                        {t.incompletePairAfter}
+                      </p>
+                    ) : (
+                      <p className="max-w-[68ch] text-sm leading-relaxed text-muted">
+                        {t.noMentionBefore}{" "}
+                        <span className="font-medium text-ink">
+                          {pair.drugA.name}
+                        </span>{" "}
+                        {t.noMentionBetween}{" "}
+                        <span className="font-medium text-ink">
+                          {pair.drugB.name}
+                        </span>{" "}
+                        {t.noMentionAfter}
+                      </p>
+                    )}
+                  </div>
+                </article>
+              );
+            })
+          )}
         </div>
       </div>
 

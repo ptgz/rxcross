@@ -112,6 +112,7 @@ export interface LabelExcerptMatch {
   fullSectionText: string;
   matchedTerms: string[];
   sourceDailyMedUrl: string | null;
+  additionalMentions?: number;
 }
 
 export interface PairInteractionResult {

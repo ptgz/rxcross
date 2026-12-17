@@ -360,7 +360,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
           </blockquote>
         )}
 
-        <div className="mt-2.5 flex flex-wrap items-center gap-4 text-xs">
+        <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs">
           <button
             type="button"
             aria-expanded={isExpanded}
@@ -369,6 +369,12 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
           >
             {isExpanded ? t.collapseSection : t.showFullSection}
           </button>
+
+          {match.additionalMentions && match.additionalMentions > 0 ? (
+            <span className="rounded-xs border border-border bg-paper px-1.5 py-0.5 text-[11px] text-muted">
+              {t.additionalMentionsInSection(match.additionalMentions)}
+            </span>
+          ) : null}
 
           {isExpanded && match.sourceDailyMedUrl && (
             <a

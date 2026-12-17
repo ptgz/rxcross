@@ -48,6 +48,198 @@ const EXCERPT_MATCH_TYPE_RANK: Record<ExcerptMatchType, number> = {
   cross_sensitivity: 3,
 };
 
+const HIGH_SIGNAL_CLINICAL_CUES = [
+  // EN
+  "contraindicated",
+  "contraindication",
+  "avoid",
+  "concomitant",
+  "concomitantly",
+  "co-administration",
+  "coadministration",
+  "concurrent",
+  "concurrently",
+  "discontinue",
+  // PT-BR (diacritic-folded)
+  "contraindicado",
+  "contraindicada",
+  "contraindicacao",
+  "evitar",
+  "uso concomitante",
+  "concomitante",
+  "concomitantemente",
+  "coadministracao",
+  "descontinuar",
+];
+
+const CLINICAL_INTERACTION_CUES = [
+  // EN
+  "increase",
+  "increases",
+  "increased",
+  "decrease",
+  "decreases",
+  "decreased",
+  "risk",
+  "toxicity",
+  "myopathy",
+  "rhabdomyolysis",
+  "metabolism",
+  "metabolized",
+  "cyp3a4",
+  "cyp2d6",
+  "cyp2c9",
+  "inhibitor",
+  "inhibitors",
+  "inducer",
+  "inducers",
+  "concentrations",
+  "monitor",
+  "monitoring",
+  "dosage",
+  // PT-BR (diacritic-folded)
+  "aumento",
+  "aumenta",
+  "aumentar",
+  "reducao",
+  "reduz",
+  "risco",
+  "toxicidade",
+  "miopatia",
+  "rabdomiolise",
+  "metabolismo",
+  "metabolizado",
+  "inibidor",
+  "inibidores",
+  "indutor",
+  "indutores",
+  "concentracao",
+  "concentracoes",
+  "monitorar",
+  "monitoramento",
+  "posologia",
+];
+
+const HIGH_SIGNAL_CUE_REGEX = new RegExp(
+  `(?<![a-z0-9])(?:${HIGH_SIGNAL_CLINICAL_CUES.map((c) =>
+    c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  ).join("|")})(?![a-z0-9])`,
+  "gi"
+);
+
+const CLINICAL_INTERACTION_CUE_REGEX = new RegExp(
+  `(?<![a-z0-9])(?:${CLINICAL_INTERACTION_CUES.map((c) =>
+    c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  ).join("|")})(?![a-z0-9])`,
+  "gi"
+);
+
+const HIGHLIGHTS_CROSS_REF_REGEX = /\(\s*\d+(?:\.\d+)+\s*\)/g;
+const BULLET_MARKER_REGEX = /[•▪◦]/g;
+
+function getCleanedExcerptLength(excerpt: string): number {
+  return excerpt
+    .replace(/^[….\s]+|[….\s]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim().length;
+}
+
+/**
+ * Scores a `direct` match excerpt so substantive clinical subsections outrank
+ * FDA/ANVISA highlights summaries or bare cross-reference lists.
+ */
+function scoreDirectMatchExcerpt(excerpt: string): number {
+  const folded = foldDiacritics(excerpt).toLowerCase();
+
+  // Reward distinct high-signal interaction/actionability cues
+  const matchedHighSignal = new Set<string>();
+  let highMatch: RegExpExecArray | null;
+  HIGH_SIGNAL_CUE_REGEX.lastIndex = 0;
+  while ((highMatch = HIGH_SIGNAL_CUE_REGEX.exec(folded)) !== null) {
+    matchedHighSignal.add(highMatch[0]);
+  }
+
+  // Reward distinct supporting clinical interaction cues
+  const matchedCues = new Set<string>();
+  let cueMatch: RegExpExecArray | null;
+  CLINICAL_INTERACTION_CUE_REGEX.lastIndex = 0;
+  while ((cueMatch = CLINICAL_INTERACTION_CUE_REGEX.exec(folded)) !== null) {
+    matchedCues.add(cueMatch[0]);
+  }
+  let score = matchedHighSignal.size * 5 + matchedCues.size * 3;
+
+  // Penalize numbered highlights/summary lists with multiple "( 4.x )" / "( 5.x )" cross-refs
+  const crossRefCount = (excerpt.match(HIGHLIGHTS_CROSS_REF_REGEX) ?? []).length;
+  if (crossRefCount >= 2) {
+    score -= 12 + (crossRefCount - 2) * 5;
+  }
+
+  // Penalize bulleted summary lists
+  const bulletCount = (excerpt.match(BULLET_MARKER_REGEX) ?? []).length;
+  if (bulletCount >= 2) {
+    score -= 6 + (bulletCount - 2) * 2;
+  }
+
+  return score;
+}
+
+/**
+ * Deduplicates repeated `direct` matches within the same (sourceDrug, targetDrug, section),
+ * keeping the single most informative excerpt and recording dropped occurrences in
+ * `additionalMentions`. Leaves `class`, `shared_risk`, and `cross_sensitivity` untouched.
+ */
+function deduplicateDirectMatches(
+  matches: LabelExcerptMatch[]
+): LabelExcerptMatch[] {
+  const directGroups = new Map<string, LabelExcerptMatch[]>();
+  const orderedOutput: Array<
+    { kind: "passthrough"; match: LabelExcerptMatch } | { kind: "directGroup"; key: string }
+  > = [];
+
+  for (const match of matches) {
+    if (match.matchType !== "direct") {
+      orderedOutput.push({ kind: "passthrough", match });
+      continue;
+    }
+
+    const key = `${match.sourceDrugName.toLowerCase()}::${match.targetDrugName.toLowerCase()}::${match.section}`;
+    const existing = directGroups.get(key);
+    if (existing) {
+      existing.push(match);
+    } else {
+      directGroups.set(key, [match]);
+      orderedOutput.push({ kind: "directGroup", key });
+    }
+  }
+
+  return orderedOutput.map((entry) => {
+    if (entry.kind === "passthrough") return entry.match;
+
+    const group = directGroups.get(entry.key)!;
+    if (group.length === 1) return group[0];
+
+    const ranked = [...group].sort((a, b) => {
+      const scoreDiff =
+        scoreDirectMatchExcerpt(b.excerpt) - scoreDirectMatchExcerpt(a.excerpt);
+      if (scoreDiff !== 0) return scoreDiff;
+      return (
+        getCleanedExcerptLength(b.excerpt) - getCleanedExcerptLength(a.excerpt)
+      );
+    });
+
+    const best = ranked[0];
+    const mergedTerms = Array.from(
+      new Set(group.flatMap((item) => item.matchedTerms))
+    );
+
+    return {
+      ...best,
+      matchedTerms: mergedTerms,
+      additionalMentions: group.length - 1,
+    };
+  });
+}
+
 function getMatchSortGroup(match: LabelExcerptMatch): number {
   if (match.matchType === "direct" || match.matchType === "class") return 0;
   if (match.matchType === "shared_risk") return 1;
@@ -452,7 +644,7 @@ function findDirectionalMatches(
 
     // Tier 1: Direct literal drug mention
     if (directTerms.length > 0) {
-      const excerpts = extractExcerptsFromText(combinedText, directTerms, 2);
+      const excerpts = extractExcerptsFromText(combinedText, directTerms, 6);
       for (const item of excerpts) {
         const excerptKey = normalizeExcerptKey(section, item.excerpt);
         if (seenExcerpts.has(excerptKey)) continue;
@@ -739,7 +931,10 @@ export function buildInteractionReport(
         labelA,
         region
       );
-      const directionalMatches = [...matchesAtoB, ...matchesBtoA];
+      const directionalMatches = deduplicateDirectMatches([
+        ...matchesAtoB,
+        ...matchesBtoA,
+      ]);
       const sharedRiskMatches = findSharedRiskMatches(
         drugA,
         labelA,

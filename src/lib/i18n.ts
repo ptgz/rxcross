@@ -85,6 +85,7 @@ export interface TranslationDictionary {
     sections: Record<LabelSectionKey, string>;
     showFullSection: string;
     collapseSection: string;
+    additionalMentionsInSection: (count: number) => string;
     viewOfficialLabel: string;
     incompletePairBefore: string;
     incompletePairAfter: string;
@@ -228,6 +229,7 @@ export const translations: Record<Region, TranslationDictionary> = {
       },
       showFullSection: "Show full section",
       collapseSection: "Collapse section",
+      additionalMentionsInSection: (count) => `+${count} more in this section`,
       viewOfficialLabel: "View full FDA label on DailyMed ↗",
       incompletePairBefore:
         "Could not complete cross-checking for this pair because the FDA label for",
@@ -381,6 +383,7 @@ export const translations: Record<Region, TranslationDictionary> = {
       },
       showFullSection: "Mostrar seção completa",
       collapseSection: "Ocultar seção",
+      additionalMentionsInSection: (count) => `+${count} mais nesta seção`,
       viewOfficialLabel: "Ver bula oficial ↗",
       incompletePairBefore:
         "Não foi possível concluir a verificação cruzada deste par porque a bula da ANVISA para",

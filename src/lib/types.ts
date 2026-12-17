@@ -1,13 +1,18 @@
+export type Region = "us" | "br";
+
 export interface DrugSuggestion {
   rxcui: string;
+  slug?: string;
   name: string;
   normalizedName: string;
   displayLabel: string;
   termType?: string;
+  subtitle?: string;
 }
 
 export interface SelectedDrug {
   rxcui: string;
+  slug?: string;
   name: string;
   normalizedName: string;
 }
@@ -24,8 +29,9 @@ export type PairMatchType = "direct" | "class" | "both" | "none";
 export interface DrugLabelRecord {
   queryName: string;
   rxcui: string;
+  slug?: string;
   found: boolean;
-  errorCode?: "NOT_FOUND" | "RATE_LIMITED" | "UPSTREAM_ERROR";
+  errorCode?: "NOT_FOUND" | "RATE_LIMITED" | "UPSTREAM_ERROR" | "MISSING_API_KEY";
   errorMessage?: string;
   genericNames: string[];
   brandNames: string[];
@@ -69,9 +75,11 @@ export interface PairInteractionResult {
 }
 
 export interface CheckInteractionsResponse {
+  region?: Region;
   checkedAt: string;
   drugs: Array<{
     rxcui: string;
+    slug?: string;
     name: string;
     normalizedName: string;
     foundInOpenFda: boolean;
@@ -83,7 +91,7 @@ export interface CheckInteractionsResponse {
     hasBoxedWarning: boolean;
     boxedWarningExcerpt: string | null;
     effectiveTime?: string;
-    errorCode?: "NOT_FOUND" | "RATE_LIMITED" | "UPSTREAM_ERROR";
+    errorCode?: "NOT_FOUND" | "RATE_LIMITED" | "UPSTREAM_ERROR" | "MISSING_API_KEY";
     errorMessage?: string;
   }>;
   pairs: PairInteractionResult[];

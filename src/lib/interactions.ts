@@ -1,4 +1,4 @@
-import { getClassSearchTermGroups } from "./pharm-classes";
+import { foldDiacritics, getClassSearchTermGroups } from "./pharm-classes";
 import { stripSaltSuffix } from "./rxnorm";
 import type {
   CheckInteractionsResponse,
@@ -7,6 +7,7 @@ import type {
   LabelSectionKey,
   PairInteractionResult,
   PairMatchType,
+  Region,
   SelectedDrug,
 } from "./types";
 
@@ -26,8 +27,69 @@ const SEARCHABLE_SECTIONS: LabelSectionKey[] = [
 
 const MAX_FULL_SECTION_CHARS = 12000;
 
+const PT_SALT_PREFIXES = [
+  "cloridrato de ",
+  "oxalato de ",
+  "maleato de ",
+  "sulfato de ",
+  "mesilato de ",
+  "besilato de ",
+  "tartarato de ",
+  "succinato de ",
+  "fosfato de ",
+  "acetato de ",
+  "fumarato de ",
+  "hemifumarato de ",
+  "bromidrato de ",
+  "citrato de ",
+  "nitrato de ",
+  "gluconato de ",
+  "lactato de ",
+  "dicloridrato de ",
+];
+
+const PT_SALT_SUFFIXES = new Set([
+  "sodica",
+  "sodico",
+  "potassica",
+  "potassico",
+  "calcica",
+  "calcico",
+  "monoidratada",
+  "monoidratado",
+  "di-hidratada",
+  "di-hidratado",
+  "diidratada",
+  "diidratado",
+  "tri-hidratada",
+  "tri-hidratado",
+  "anidra",
+  "anidro",
+  "dissodica",
+  "dissodico",
+  "hemidratada",
+  "hemidratado",
+  "meglumina",
+  "trometamol",
+]);
+
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripPortugueseSalt(value: string): string {
+  let folded = foldDiacritics(value).toLowerCase().trim();
+  for (const prefix of PT_SALT_PREFIXES) {
+    if (folded.startsWith(prefix)) {
+      folded = folded.slice(prefix.length).trim();
+      break;
+    }
+  }
+  const words = folded.split(/\s+/).filter(Boolean);
+  while (words.length > 1 && PT_SALT_SUFFIXES.has(words[words.length - 1])) {
+    words.pop();
+  }
+  return words.join(" ");
 }
 
 function capSectionText(text: string, maxChars = MAX_FULL_SECTION_CHARS): string {
@@ -41,12 +103,32 @@ function capSectionText(text: string, maxChars = MAX_FULL_SECTION_CHARS): string
 }
 
 /**
+ * Builds a diacritic-folded lowercase copy of `text` along with a character index map
+ * back to `text`, enabling accent-insensitive matching while preserving original text in excerpts.
+ */
+function buildFoldedIndex(text: string): { folded: string; indexMap: number[] } {
+  let folded = "";
+  const indexMap: number[] = [];
+
+  for (let i = 0; i < text.length; i++) {
+    const base = text[i].normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    for (let k = 0; k < base.length; k++) {
+      folded += base[k];
+      indexMap.push(i);
+    }
+  }
+
+  return { folded, indexMap };
+}
+
+/**
  * Builds candidate literal search terms for a target drug (normalized name, salt-stripped root,
- * FDA generic names, and recognizable single-word brand names).
+ * generic names, and recognizable single-word brand names).
  */
 function buildDirectSearchTerms(
   drug: SelectedDrug,
-  label?: DrugLabelRecord
+  label?: DrugLabelRecord,
+  region: Region = "us"
 ): string[] {
   const rawCandidates = new Set<string>();
 
@@ -58,6 +140,12 @@ function buildDirectSearchTerms(
     const stripped = stripSaltSuffix(clean);
     if (stripped.length >= 4) {
       rawCandidates.add(stripped);
+    }
+    if (region === "br") {
+      const ptStripped = stripPortugueseSalt(clean);
+      if (ptStripped.length >= 4) {
+        rawCandidates.add(ptStripped);
+      }
     }
   };
 
@@ -82,8 +170,8 @@ function buildDirectSearchTerms(
 }
 
 /**
- * Extracts readable, sentence-aware excerpts around word-boundary regex matches
- * in an FDA label section.
+ * Extracts readable, sentence-aware excerpts around accent- and case-insensitive
+ * word-boundary regex matches in a drug label section.
  */
 function extractExcerptsFromText(
   text: string,
@@ -92,15 +180,32 @@ function extractExcerptsFromText(
 ): Array<{ excerpt: string; matchedTerms: string[]; primaryMatchedTerm: string }> {
   if (!text || terms.length === 0) return [];
 
-  const pattern = new RegExp(`\\b(${terms.map(escapeRegex).join("|")})\\b`, "gi");
+  const foldedTerms = Array.from(
+    new Set(
+      terms
+        .map((t) => foldDiacritics(t).toLowerCase().trim())
+        .filter((t) => t.length >= 2)
+    )
+  ).sort((a, b) => b.length - a.length);
+
+  if (foldedTerms.length === 0) return [];
+
+  const { folded, indexMap } = buildFoldedIndex(text);
+  const pattern = new RegExp(
+    `(?<![a-z0-9])(${foldedTerms.map(escapeRegex).join("|")})(?![a-z0-9])`,
+    "gi"
+  );
+
   const matches: Array<{ index: number; end: number; term: string }> = [];
 
   let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text)) !== null) {
+  while ((match = pattern.exec(folded)) !== null) {
+    const origStart = indexMap[match.index];
+    const origEnd = indexMap[match.index + match[0].length - 1] + 1;
     matches.push({
-      index: match.index,
-      end: match.index + match[0].length,
-      term: match[0],
+      index: origStart,
+      end: origEnd,
+      term: text.slice(origStart, origEnd),
     });
     if (matches.length >= 12) break;
   }
@@ -163,14 +268,18 @@ function extractExcerptsFromText(
     const suffix = end < text.length ? "…" : "";
     const snippet = `${prefix}${text.slice(start, end).trim()}${suffix}`;
 
+    const snippetFolded = buildFoldedIndex(snippet);
     const snippetTerms = new Set<string>();
     const snippetRegex = new RegExp(
-      `\\b(${terms.map(escapeRegex).join("|")})\\b`,
+      `(?<![a-z0-9])(${foldedTerms.map(escapeRegex).join("|")})(?![a-z0-9])`,
       "gi"
     );
     let innerMatch: RegExpExecArray | null;
-    while ((innerMatch = snippetRegex.exec(snippet)) !== null) {
-      snippetTerms.add(innerMatch[0].toLowerCase());
+    while ((innerMatch = snippetRegex.exec(snippetFolded.folded)) !== null) {
+      const sStart = snippetFolded.indexMap[innerMatch.index];
+      const sEnd =
+        snippetFolded.indexMap[innerMatch.index + innerMatch[0].length - 1] + 1;
+      snippetTerms.add(snippet.slice(sStart, sEnd).toLowerCase());
     }
 
     results.push({
@@ -187,14 +296,15 @@ function findDirectionalMatches(
   sourceDrug: SelectedDrug,
   sourceLabel: DrugLabelRecord,
   targetDrug: SelectedDrug,
-  targetLabel?: DrugLabelRecord
+  targetLabel?: DrugLabelRecord,
+  region: Region = "us"
 ): LabelExcerptMatch[] {
   if (!sourceLabel.found) return [];
 
-  const directTerms = buildDirectSearchTerms(targetDrug, targetLabel);
+  const directTerms = buildDirectSearchTerms(targetDrug, targetLabel, region);
   const classGroups =
     targetLabel?.found && targetLabel.pharmClasses.length > 0
-      ? getClassSearchTermGroups(targetLabel.pharmClasses)
+      ? getClassSearchTermGroups(targetLabel.pharmClasses, region)
       : [];
 
   const directMatches: LabelExcerptMatch[] = [];
@@ -226,7 +336,7 @@ function findDirectionalMatches(
       }
     }
 
-    // Tier 2: Pharmacological class-level mention (openFDA pharm_class_epc)
+    // Tier 2: Pharmacological class-level mention
     for (const group of classGroups) {
       const excerpts = extractExcerptsFromText(combinedText, group.terms, 1);
       for (const item of excerpts) {
@@ -274,7 +384,8 @@ function resolvePairMatchType(matches: LabelExcerptMatch[]): PairMatchType {
 
 export function buildInteractionReport(
   drugs: SelectedDrug[],
-  labels: DrugLabelRecord[]
+  labels: DrugLabelRecord[],
+  region: Region = "us"
 ): CheckInteractionsResponse {
   const pairs: PairInteractionResult[] = [];
 
@@ -285,8 +396,20 @@ export function buildInteractionReport(
       const labelA = labels[i];
       const labelB = labels[j];
 
-      const matchesAtoB = findDirectionalMatches(drugA, labelA, drugB, labelB);
-      const matchesBtoA = findDirectionalMatches(drugB, labelB, drugA, labelA);
+      const matchesAtoB = findDirectionalMatches(
+        drugA,
+        labelA,
+        drugB,
+        labelB,
+        region
+      );
+      const matchesBtoA = findDirectionalMatches(
+        drugB,
+        labelB,
+        drugA,
+        labelA,
+        region
+      );
       const allMatches = [...matchesAtoB, ...matchesBtoA].sort((a, b) => {
         if (a.matchType === b.matchType) return 0;
         return a.matchType === "direct" ? -1 : 1;
@@ -306,7 +429,7 @@ export function buildInteractionReport(
       }
 
       pairs.push({
-        pairId: `${drugA.rxcui || drugA.normalizedName}__${drugB.rxcui || drugB.normalizedName}`,
+        pairId: `${drugA.rxcui || drugA.slug || drugA.normalizedName}__${drugB.rxcui || drugB.slug || drugB.normalizedName}`,
         drugA,
         drugB,
         status,
@@ -336,6 +459,7 @@ export function buildInteractionReport(
     const label = labels[idx];
     return {
       rxcui: drug.rxcui,
+      slug: label.slug ?? drug.slug,
       name: drug.name,
       normalizedName: drug.normalizedName,
       foundInOpenFda: label.found,
@@ -353,6 +477,7 @@ export function buildInteractionReport(
   });
 
   return {
+    region,
     checkedAt: new Date().toISOString(),
     drugs: drugsSummary,
     pairs,

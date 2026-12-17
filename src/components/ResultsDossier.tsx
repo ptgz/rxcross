@@ -8,15 +8,23 @@ interface ResultsDossierProps {
   report: CheckInteractionsResponse;
 }
 
-function formatFdaDate(raw?: string): string | null {
-  if (!raw || raw.length !== 8) return null;
-  const year = raw.slice(0, 4);
-  const month = raw.slice(4, 6);
-  const day = raw.slice(6, 8);
-  return `${year}-${month}-${day}`;
+function formatEffectiveDate(raw?: string): string | null {
+  if (!raw) return null;
+  if (/^\d{8}$/.test(raw)) {
+    return `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`;
+  }
+  const isoMatch = raw.match(/^\d{4}-\d{2}-\d{2}/);
+  if (isoMatch) return isoMatch[0];
+  return raw;
 }
 
-function PairStatusBadge({ pair }: { pair: PairInteractionResult }) {
+function PairStatusBadge({
+  pair,
+  isBr,
+}: {
+  pair: PairInteractionResult;
+  isBr: boolean;
+}) {
   if (pair.status === "mention_found") {
     if (pair.matchType === "both") {
       return (
@@ -54,7 +62,7 @@ function PairStatusBadge({ pair }: { pair: PairInteractionResult }) {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/45 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
         <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
-        Incomplete openFDA data
+        {isBr ? "Incomplete ANVISA data" : "Incomplete openFDA data"}
       </span>
     );
   }
@@ -71,6 +79,11 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
   const [expandedSections, setExpandedSections] = useState<
     Record<string, boolean>
   >({});
+
+  const isBr = report.region === "br";
+  const sourceAgency = isBr ? "ANVISA" : "FDA";
+  const sourceCatalog = isBr ? "ANVISA (Prescri API)" : "openFDA";
+  const labelNoun = isBr ? "bula" : "label";
 
   const drugsWithBoxed = report.drugs.filter((d) => d.hasBoxedWarning);
   const missingDrugs = report.drugs.filter((d) => !d.foundInOpenFda);
@@ -144,15 +157,15 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
         >
           <p className="font-medium">
             {report.summary.rateLimited
-              ? "openFDA API rate limit reached"
-              : "Some FDA drug labels could not be retrieved"}
+              ? `${sourceCatalog} rate limit reached`
+              : `Some ${sourceAgency} drug ${labelNoun}s could not be retrieved`}
           </p>
           <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[13px] text-ink/85">
             {missingDrugs.map((drug) => (
               <li key={drug.normalizedName}>
                 <span className="font-medium">{drug.name}:</span>{" "}
                 {drug.errorMessage ??
-                  "Label not found in the public openFDA catalog."}
+                  `Label not found in the public ${sourceCatalog} catalog.`}
               </li>
             ))}
           </ul>
@@ -164,7 +177,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
         <div className="space-y-4">
           <div className="flex items-baseline justify-between">
             <h3 className="text-sm font-semibold text-crimson">
-              FDA Boxed Warnings
+              {sourceAgency} Boxed Warnings
             </h3>
             <span className="text-xs text-muted">
               Highest-level safety notice on official label
@@ -186,7 +199,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                       </span>
                     </div>
                     <span className="text-xs font-medium text-crimson">
-                      Boxed Warning — FDA
+                      Boxed Warning — {sourceAgency}
                     </span>
                   </div>
                   {drug.boxedWarningExcerpt && (
@@ -229,12 +242,13 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                     {pair.drugB.name}
                   </h4>
                   <p className="mt-0.5 text-xs text-muted tabular-nums">
-                    RxCUI {pair.drugA.rxcui || "—"} and{" "}
-                    {pair.drugB.rxcui || "—"}
+                    {isBr
+                      ? "ANVISA official bula cross-reference"
+                      : `RxCUI ${pair.drugA.rxcui || "—"} and ${pair.drugB.rxcui || "—"}`}
                   </p>
                 </div>
 
-                <PairStatusBadge pair={pair} />
+                <PairStatusBadge pair={pair} isBr={isBr} />
               </header>
 
               <div className="px-5 py-4">
@@ -336,7 +350,9 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                                 rel="noopener noreferrer"
                                 className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
                               >
-                                View full FDA label on DailyMed ↗
+                                {isBr
+                                  ? "View full ANVISA bula on Prescri ↗"
+                                  : "View full FDA label on DailyMed ↗"}
                               </a>
                             )}
                           </div>
@@ -346,12 +362,12 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                   </div>
                 ) : pair.status === "incomplete_data" ? (
                   <p className="max-w-[68ch] text-sm leading-relaxed text-muted">
-                    Could not complete cross-checking for this pair because the
-                    FDA label for{" "}
+                    Could not complete cross-checking for this pair because the{" "}
+                    {sourceAgency} {labelNoun} for{" "}
                     <span className="font-medium text-ink">
                       {pair.missingLabels.join(" and ")}
                     </span>{" "}
-                    is currently unavailable in openFDA.
+                    is currently unavailable in {sourceCatalog}.
                   </p>
                 ) : (
                   <p className="max-w-[68ch] text-sm leading-relaxed text-muted">
@@ -363,8 +379,9 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                     <span className="font-medium text-ink">
                       {pair.drugB.name}
                     </span>{" "}
-                    was found in the reviewed openFDA label sections. Absence of
-                    a label mention does not guarantee clinical safety.
+                    was found in the reviewed {sourceCatalog} {labelNoun}{" "}
+                    sections. Absence of a {labelNoun} mention does not
+                    guarantee clinical safety.
                   </p>
                 )}
               </div>
@@ -382,14 +399,24 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-border text-muted">
-                <th className="py-2 pr-4 font-medium">Ingredient (RxNorm)</th>
-                <th className="py-2 pr-4 font-medium">RxCUI</th>
-                <th className="py-2 pr-4 font-medium">openFDA generic name</th>
                 <th className="py-2 pr-4 font-medium">
-                  Pharmacologic class (EPC)
+                  {isBr ? "Medication (ANVISA)" : "Ingredient (RxNorm)"}
                 </th>
-                <th className="py-2 pr-4 font-medium">Label effective date</th>
-                <th className="py-2 font-medium">Official Label</th>
+                <th className="py-2 pr-4 font-medium">
+                  {isBr ? "Slug" : "RxCUI"}
+                </th>
+                <th className="py-2 pr-4 font-medium">
+                  {isBr ? "Active ingredient" : "openFDA generic name"}
+                </th>
+                <th className="py-2 pr-4 font-medium">
+                  {isBr ? "Pharmacologic class" : "Pharmacologic class (EPC)"}
+                </th>
+                <th className="py-2 pr-4 font-medium">
+                  {isBr ? "Bula updated" : "Label effective date"}
+                </th>
+                <th className="py-2 font-medium">
+                  {isBr ? "Official Bula" : "Official Label"}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60 text-ink/90">
@@ -397,7 +424,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                 <tr key={`meta-${drug.normalizedName}`}>
                   <td className="py-2 pr-4 font-medium">{drug.name}</td>
                   <td className="py-2 pr-4 tabular-nums text-muted">
-                    {drug.rxcui || "—"}
+                    {isBr ? drug.slug || "—" : drug.rxcui || "—"}
                   </td>
                   <td className="py-2 pr-4">
                     {drug.foundInOpenFda
@@ -410,7 +437,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                       : "—"}
                   </td>
                   <td className="py-2 pr-4 tabular-nums text-muted">
-                    {formatFdaDate(drug.effectiveTime) ?? "—"}
+                    {formatEffectiveDate(drug.effectiveTime) ?? "—"}
                   </td>
                   <td className="py-2 whitespace-nowrap">
                     {drug.dailyMedUrl ? (
@@ -420,7 +447,7 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
                         rel="noopener noreferrer"
                         className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
                       >
-                        DailyMed ↗
+                        {isBr ? "Prescri ↗" : "DailyMed ↗"}
                       </a>
                     ) : (
                       <span className="text-muted">—</span>

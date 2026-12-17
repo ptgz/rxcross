@@ -1,22 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import type { CheckInteractionsResponse, SelectedDrug } from "@/lib/types";
+import type { CheckInteractionsResponse, Region, SelectedDrug } from "@/lib/types";
 import { DrugSearchInput } from "./DrugSearchInput";
 import { ResultsDossier } from "./ResultsDossier";
 
 const MAX_DRUGS = 8;
 
-const CLINICAL_EXAMPLES: Array<{
+interface ClinicalExample {
   id: string;
   label: string;
   note: string;
   drugs: SelectedDrug[];
-}> = [
+}
+
+const US_EXAMPLES: ClinicalExample[] = [
   {
     id: "warfarin-ibuprofen",
     label: "Warfarin + Ibuprofen",
-    note: "Anticoagulant + NSAID",
+    note: "Anticoagulant + NSAID (direct)",
     drugs: [
       { rxcui: "11289", name: "Warfarin", normalizedName: "warfarin" },
       { rxcui: "5640", name: "Ibuprofen", normalizedName: "ibuprofen" },
@@ -46,11 +48,59 @@ const CLINICAL_EXAMPLES: Array<{
   },
 ];
 
-export function InteractionChecker() {
+const BR_EXAMPLES: ClinicalExample[] = [
+  {
+    id: "dipirona-ibuprofeno",
+    label: "Dipirona + Ibuprofeno",
+    note: "Analgésico + AINE",
+    drugs: [
+      {
+        rxcui: "",
+        slug: "dipirona",
+        name: "Dipirona",
+        normalizedName: "dipirona",
+      },
+      {
+        rxcui: "",
+        slug: "ibuprofeno",
+        name: "Ibuprofeno",
+        normalizedName: "ibuprofeno",
+      },
+    ],
+  },
+  {
+    id: "escitalopram-ibuprofeno",
+    label: "Escitalopram + Ibuprofeno",
+    note: "ISRS + AINE (class-level)",
+    drugs: [
+      {
+        rxcui: "",
+        slug: "escitalopram",
+        name: "Escitalopram",
+        normalizedName: "escitalopram",
+      },
+      {
+        rxcui: "",
+        slug: "ibuprofeno",
+        name: "Ibuprofeno",
+        normalizedName: "ibuprofeno",
+      },
+    ],
+  },
+];
+
+interface InteractionCheckerProps {
+  region: Region;
+}
+
+export function InteractionChecker({ region }: InteractionCheckerProps) {
   const [selectedDrugs, setSelectedDrugs] = useState<SelectedDrug[]>([]);
   const [report, setReport] = useState<CheckInteractionsResponse | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const isBr = region === "br";
+  const examples = isBr ? BR_EXAMPLES : US_EXAMPLES;
 
   function handleAddDrug(drug: SelectedDrug) {
     setSelectedDrugs((prev) => {
@@ -94,7 +144,7 @@ export function InteractionChecker() {
       const response = await fetch("/api/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ drugs: drugsToCheck }),
+        body: JSON.stringify({ region, drugs: drugsToCheck }),
       });
 
       const data = (await response.json()) as CheckInteractionsResponse & {
@@ -105,7 +155,9 @@ export function InteractionChecker() {
         setReport(null);
         setErrorMessage(
           data.error ??
-            "Unable to complete the check against openFDA labels."
+            (isBr
+              ? "Unable to complete the check against ANVISA bulas."
+              : "Unable to complete the check against openFDA labels.")
         );
         return;
       }
@@ -133,6 +185,7 @@ export function InteractionChecker() {
       {/* Primary Query Panel */}
       <div className="rounded-md border border-border bg-surface p-5 sm:p-6">
         <DrugSearchInput
+          region={region}
           selectedDrugs={selectedDrugs}
           maxDrugs={MAX_DRUGS}
           onSelect={handleAddDrug}
@@ -171,11 +224,13 @@ export function InteractionChecker() {
                   className="inline-flex items-center gap-2 rounded-sm border border-border-strong bg-paper px-3 py-1.5 text-sm text-ink"
                 >
                   <span className="font-medium">{drug.name}</span>
-                  {drug.rxcui && (
+                  {drug.rxcui ? (
                     <span className="text-xs text-muted tabular-nums">
                       {drug.rxcui}
                     </span>
-                  )}
+                  ) : isBr ? (
+                    <span className="text-[11px] text-muted">ANVISA</span>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => handleRemoveDrug(drug.normalizedName)}
@@ -206,7 +261,7 @@ export function InteractionChecker() {
         <div className="mt-6 flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted">Try example:</span>
-            {CLINICAL_EXAMPLES.map((example) => (
+            {examples.map((example) => (
               <button
                 key={example.id}
                 type="button"
@@ -229,7 +284,7 @@ export function InteractionChecker() {
             {isChecking ? (
               <>
                 <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                Checking labels...
+                {isBr ? "Checking bulas..." : "Checking labels..."}
               </>
             ) : (
               "Check interactions"

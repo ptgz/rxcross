@@ -1,15 +1,17 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import type { DrugSuggestion, SelectedDrug } from "@/lib/types";
+import type { DrugSuggestion, Region, SelectedDrug } from "@/lib/types";
 
 interface DrugSearchInputProps {
+  region: Region;
   selectedDrugs: SelectedDrug[];
   maxDrugs: number;
   onSelect: (drug: SelectedDrug) => void;
 }
 
 export function DrugSearchInput({
+  region,
   selectedDrugs,
   maxDrugs,
   onSelect,
@@ -25,6 +27,9 @@ export function DrugSearchInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const listboxId = useId();
   const isAtLimit = selectedDrugs.length >= maxDrugs;
+  const isBr = region === "br";
+  const minQueryLength = isBr ? 3 : 2;
+  const debounceMs = isBr ? 400 : 260;
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -40,10 +45,10 @@ export function DrugSearchInput({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
-  // Debounced search against GET /api/drugs
+  // Debounced search against GET /api/drugs?q=...&region=us|br
   useEffect(() => {
     const trimmed = query.trim();
-    if (trimmed.length < 2) {
+    if (trimmed.length < minQueryLength) {
       return;
     }
 
@@ -54,7 +59,7 @@ export function DrugSearchInput({
 
       try {
         const res = await fetch(
-          `/api/drugs?q=${encodeURIComponent(trimmed)}`,
+          `/api/drugs?q=${encodeURIComponent(trimmed)}&region=${region}`,
           { signal: controller.signal }
         );
         const data = (await res.json()) as {
@@ -65,7 +70,10 @@ export function DrugSearchInput({
         if (!res.ok) {
           setSuggestions([]);
           setErrorMessage(
-            data.error ?? "Unable to query RxNorm right now."
+            data.error ??
+              (isBr
+                ? "Unable to query ANVISA (Prescri API) right now."
+                : "Unable to query RxNorm right now.")
           );
           setIsOpen(true);
           return;
@@ -78,7 +86,11 @@ export function DrugSearchInput({
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           setSuggestions([]);
-          setErrorMessage("Connection error while fetching RxNorm suggestions.");
+          setErrorMessage(
+            isBr
+              ? "Connection error while fetching ANVISA suggestions."
+              : "Connection error while fetching RxNorm suggestions."
+          );
           setIsOpen(true);
         }
       } finally {
@@ -86,20 +98,21 @@ export function DrugSearchInput({
           setIsLoading(false);
         }
       }
-    }, 260);
+    }, debounceMs);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, region, minQueryLength, debounceMs, isBr]);
 
   function isAlreadySelected(suggestion: DrugSuggestion): boolean {
     return selectedDrugs.some(
       (item) =>
         item.normalizedName.toLowerCase() ===
           suggestion.normalizedName.toLowerCase() ||
-        (item.rxcui && item.rxcui === suggestion.rxcui)
+        (item.rxcui && suggestion.rxcui && item.rxcui === suggestion.rxcui) ||
+        (item.slug && suggestion.slug && item.slug === suggestion.slug)
     );
   }
 
@@ -107,6 +120,7 @@ export function DrugSearchInput({
     if (isAtLimit || isAlreadySelected(suggestion)) return;
     onSelect({
       rxcui: suggestion.rxcui,
+      slug: suggestion.slug,
       name: suggestion.name,
       normalizedName: suggestion.normalizedName,
     });
@@ -148,7 +162,9 @@ export function DrugSearchInput({
         htmlFor="drug-search-input"
         className="mb-2 block text-sm font-medium text-ink"
       >
-        Add medication (active ingredient)
+        {isBr
+          ? "Add medication (active ingredient or ANVISA name)"
+          : "Add medication (active ingredient)"}
       </label>
 
       <div className="relative flex items-center">
@@ -183,7 +199,7 @@ export function DrugSearchInput({
           onChange={(e) => {
             const nextValue = e.target.value;
             setQuery(nextValue);
-            if (nextValue.trim().length < 2) {
+            if (nextValue.trim().length < minQueryLength) {
               setSuggestions([]);
               setIsOpen(false);
               setIsLoading(false);
@@ -200,7 +216,9 @@ export function DrugSearchInput({
           placeholder={
             isAtLimit
               ? `Limit of ${maxDrugs} medications reached`
-              : "e.g., Warfarin, Ibuprofen, Simvastatin, Clarithromycin..."
+              : isBr
+                ? "e.g., Dipirona, Ibuprofeno, Escitalopram, Varfarina..."
+                : "e.g., Warfarin, Ibuprofen, Simvastatin, Clarithromycin..."
           }
           autoComplete="off"
           spellCheck={false}
@@ -227,11 +245,27 @@ export function DrugSearchInput({
             <div className="px-4 py-3 text-sm text-crimson">{errorMessage}</div>
           ) : suggestions.length === 0 && !isLoading ? (
             <div className="px-4 py-3 text-sm text-muted">
-              No active ingredients found in RxNorm for{" "}
-              <span className="font-medium text-ink">&ldquo;{query}&rdquo;</span>.
-              Check the generic spelling (e.g.,{" "}
-              <span className="text-ink">Acetaminophen</span>,{" "}
-              <span className="text-ink">Metformin</span>).
+              {isBr ? (
+                <>
+                  No medications found in ANVISA (Prescri API) for{" "}
+                  <span className="font-medium text-ink">
+                    &ldquo;{query}&rdquo;
+                  </span>
+                  . Try a Portuguese generic name (e.g.,{" "}
+                  <span className="text-ink">Dipirona</span>,{" "}
+                  <span className="text-ink">Ibuprofeno</span>).
+                </>
+              ) : (
+                <>
+                  No active ingredients found in RxNorm for{" "}
+                  <span className="font-medium text-ink">
+                    &ldquo;{query}&rdquo;
+                  </span>
+                  . Check the generic spelling (e.g.,{" "}
+                  <span className="text-ink">Acetaminophen</span>,{" "}
+                  <span className="text-ink">Metformin</span>).
+                </>
+              )}
             </div>
           ) : (
             <ul className="max-h-72 divide-y divide-border/60 overflow-y-auto">
@@ -241,7 +275,7 @@ export function DrugSearchInput({
 
                 return (
                   <li
-                    key={`${item.rxcui}-${item.normalizedName}`}
+                    key={`${item.rxcui || item.slug || idx}-${item.normalizedName}`}
                     id={`${listboxId}-opt-${idx}`}
                     role="option"
                     aria-selected={isActive}
@@ -260,10 +294,19 @@ export function DrugSearchInput({
                             : "bg-surface text-ink hover:bg-paper"
                       }`}
                     >
-                      <span className="font-medium">{item.name}</span>
+                      <span className="min-w-0">
+                        <span className="font-medium">{item.name}</span>
+                        {item.subtitle && (
+                          <span className="ml-2 text-xs text-muted">
+                            {item.subtitle}
+                          </span>
+                        )}
+                      </span>
                       <span className="flex shrink-0 items-center gap-2 text-xs text-muted tabular-nums">
                         {alreadyAdded ? (
                           <span className="text-accent">Added</span>
+                        ) : isBr ? (
+                          <span>ANVISA</span>
                         ) : (
                           <span>RxCUI {item.rxcui}</span>
                         )}

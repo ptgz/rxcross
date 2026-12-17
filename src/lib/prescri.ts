@@ -1,0 +1,645 @@
+import {
+  extractPharmClasses,
+  foldDiacritics,
+  inferPortuguesePharmClasses,
+} from "./pharm-classes";
+import { normalizeDrugName, toTitleCase } from "./rxnorm";
+import type {
+  DrugLabelRecord,
+  DrugSuggestion,
+  LabelSectionKey,
+  SelectedDrug,
+} from "./types";
+
+const PRESCRI_BASE_URL = "https://remedios.prescri.com.br/api/public/v1";
+const CACHE_TTL_SECONDS = 86400;
+
+export type PrescriErrorCode =
+  | "MISSING_API_KEY"
+  | "RATE_LIMITED"
+  | "NOT_FOUND"
+  | "UPSTREAM_ERROR";
+
+export class PrescriApiError extends Error {
+  statusCode: number;
+  code: PrescriErrorCode;
+
+  constructor(message: string, statusCode: number, code: PrescriErrorCode) {
+    super(message);
+    this.name = "PrescriApiError";
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+}
+
+export function getPrescriApiKey(): string | null {
+  const key = process.env.PRESCRI_API_KEY?.trim();
+  return key ? key : null;
+}
+
+export function slugifyPortuguese(value: string): string {
+  return foldDiacritics(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return null;
+}
+
+function readString(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number") return String(value);
+  return "";
+}
+
+function readStringArray(value: unknown): string[] {
+  if (typeof value === "string") {
+    return value
+      .split(/[,;/|+]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  if (Array.isArray(value)) {
+    const out: string[] = [];
+    for (const entry of value) {
+      if (typeof entry === "string" && entry.trim()) {
+        out.push(entry.trim());
+      } else {
+        const rec = asRecord(entry);
+        const label =
+          readString(rec?.nome) ||
+          readString(rec?.name) ||
+          readString(rec?.descricao) ||
+          readString(rec?.titulo);
+        if (label) out.push(label);
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
+function stripHtmlToPlainText(raw: string): string {
+  return raw
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractTextBlocks(value: unknown): string[] {
+  if (typeof value === "string") {
+    const cleaned = stripHtmlToPlainText(value);
+    return cleaned ? [cleaned] : [];
+  }
+  if (Array.isArray(value)) {
+    const blocks: string[] = [];
+    for (const entry of value) {
+      blocks.push(...extractTextBlocks(entry));
+    }
+    return blocks;
+  }
+  const rec = asRecord(value);
+  if (rec) {
+    const directText =
+      readString(rec.conteudo) ||
+      readString(rec.texto) ||
+      readString(rec.content) ||
+      readString(rec.text) ||
+      readString(rec.html) ||
+      readString(rec.descricao);
+    if (directText) {
+      const cleaned = stripHtmlToPlainText(directText);
+      return cleaned ? [cleaned] : [];
+    }
+  }
+  return [];
+}
+
+function extractSearchCandidateItems(payload: unknown): Record<string, unknown>[] {
+  if (Array.isArray(payload)) {
+    return payload.map(asRecord).filter((r): r is Record<string, unknown> => r !== null);
+  }
+
+  const root = asRecord(payload);
+  if (!root) return [];
+
+  const containers: unknown[] = [
+    root.resultados,
+    root.medicamentos,
+    root.bulas,
+    root.principios_ativos,
+    root.principiosAtivos,
+    root.items,
+    root.results,
+    root.data,
+  ];
+
+  const dataObj = asRecord(root.data);
+  if (dataObj) {
+    containers.push(
+      dataObj.resultados,
+      dataObj.medicamentos,
+      dataObj.bulas,
+      dataObj.principios_ativos,
+      dataObj.principiosAtivos,
+      dataObj.items,
+      dataObj.results
+    );
+  }
+
+  const collected: Record<string, unknown>[] = [];
+  for (const container of containers) {
+    if (Array.isArray(container)) {
+      for (const item of container) {
+        const rec = asRecord(item);
+        if (rec) collected.push(rec);
+      }
+    }
+  }
+
+  return collected;
+}
+
+/**
+ * Searches Brazilian ANVISA medications/active ingredients via Prescri Public API.
+ * Rate-limit friendly: requires >= 3 characters and caches responses for 24h.
+ */
+export async function searchPrescriDrugs(query: string): Promise<DrugSuggestion[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 3) {
+    return [];
+  }
+
+  const apiKey = getPrescriApiKey();
+  if (!apiKey) {
+    throw new PrescriApiError(
+      "ANVISA (BR) search requires PRESCRI_API_KEY to be configured on the server.",
+      503,
+      "MISSING_API_KEY"
+    );
+  }
+
+  const url = `${PRESCRI_BASE_URL}/busca?q=${encodeURIComponent(trimmed)}&limite=10`;
+  const response = await fetch(url, {
+    headers: {
+      Accept: "application/json",
+      "x-api-key": apiKey,
+    },
+    next: { revalidate: CACHE_TTL_SECONDS },
+  });
+
+  if (response.status === 429) {
+    throw new PrescriApiError(
+      "Prescri ANVISA API rate limit reached. Please wait a moment and try again.",
+      429,
+      "RATE_LIMITED"
+    );
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    throw new PrescriApiError(
+      "Prescri API key was rejected. Check your PRESCRI_API_KEY configuration.",
+      502,
+      "UPSTREAM_ERROR"
+    );
+  }
+
+  if (!response.ok) {
+    throw new PrescriApiError(
+      `Prescri API returned status ${response.status}.`,
+      502,
+      "UPSTREAM_ERROR"
+    );
+  }
+
+  const payload = (await response.json()) as unknown;
+  const items = extractSearchCandidateItems(payload);
+
+  const seenKeys = new Set<string>();
+  const suggestions: DrugSuggestion[] = [];
+
+  for (const item of items) {
+    const itemType = readString(item.tipo).toLowerCase();
+    const activeIngredients = readStringArray(
+      item.principio_ativo ??
+        item.principioAtivo ??
+        item.substancia ??
+        item.substancias ??
+        item.ativo
+    );
+    const rawTitle =
+      readString(item.titulo) ||
+      readString(item.nome) ||
+      readString(item.name) ||
+      readString(item.produto) ||
+      readString(item.medicamento);
+    const rawCommercial =
+      readString(item.nome_comercial) ||
+      readString(item.nomeComercial) ||
+      (itemType !== "principio_ativo" ? rawTitle : "");
+
+    const primaryRaw =
+      itemType === "principio_ativo"
+        ? rawTitle || activeIngredients[0]
+        : activeIngredients[0] || rawTitle;
+    if (!primaryRaw) continue;
+
+    const cleanName = normalizeDrugName(primaryRaw);
+    if (!cleanName || cleanName.length < 2) continue;
+
+    const normalizedName = cleanName.toLowerCase();
+    const dedupeKey = foldDiacritics(normalizedName);
+
+    const bulaObj = asRecord(item.bula);
+    const slug =
+      readString(item.slug) ||
+      readString(item.bula_slug) ||
+      readString(item.bulaSlug) ||
+      readString(bulaObj?.slug) ||
+      readString(item.url_slug) ||
+      readString(item.id) ||
+      slugifyPortuguese(cleanName);
+
+    if (!slug || seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+
+    const displayName = toTitleCase(cleanName);
+    const brandHint =
+      rawCommercial &&
+      foldDiacritics(rawCommercial).toLowerCase() !== dedupeKey
+        ? toTitleCase(normalizeDrugName(rawCommercial))
+        : undefined;
+
+    suggestions.push({
+      rxcui: "",
+      slug,
+      name: displayName,
+      normalizedName,
+      displayLabel: displayName,
+      termType: itemType === "principio_ativo" ? "IN" : "ANVISA",
+      subtitle: brandHint,
+    });
+  }
+
+  const foldedQuery = foldDiacritics(trimmed).toLowerCase();
+  suggestions.sort((a, b) => {
+    const aKey = foldDiacritics(a.normalizedName);
+    const bKey = foldDiacritics(b.normalizedName);
+    const aExact = aKey === foldedQuery ? 0 : 1;
+    const bExact = bKey === foldedQuery ? 0 : 1;
+    if (aExact !== bExact) return aExact - bExact;
+
+    const aStarts = aKey.startsWith(foldedQuery) ? 0 : 1;
+    const bStarts = bKey.startsWith(foldedQuery) ? 0 : 1;
+    if (aStarts !== bStarts) return aStarts - bStarts;
+
+    const aTypeRank = a.termType === "IN" ? 0 : 1;
+    const bTypeRank = b.termType === "IN" ? 0 : 1;
+    if (aTypeRank !== bTypeRank) return aTypeRank - bTypeRank;
+
+    if (aKey.length !== bKey.length) return aKey.length - bKey.length;
+    return aKey.localeCompare(bKey);
+  });
+
+  return suggestions.slice(0, 8);
+}
+
+function classifyPortugueseSectionKey(rawKey: string): LabelSectionKey | null {
+  const folded = foldDiacritics(rawKey).toLowerCase();
+
+  if (
+    folded.includes("interac") ||
+    folded.includes("medicamentosas")
+  ) {
+    return "drug_interactions";
+  }
+
+  if (
+    folded.includes("contraindic") ||
+    folded.includes("contra-indic") ||
+    folded.includes("contra indic") ||
+    folded.includes("quando_nao_usar") ||
+    folded.includes("quando nao devo usar")
+  ) {
+    return "contraindications";
+  }
+
+  if (
+    folded.includes("tarja") ||
+    folded.includes("boxed_warning") ||
+    folded.includes("aviso_importante") ||
+    folded.includes("alerta_maximo")
+  ) {
+    return "boxed_warning";
+  }
+
+  if (
+    folded.includes("advertenc") ||
+    folded.includes("precauc") ||
+    folded.includes("cuidados") ||
+    folded.includes("o que devo saber") ||
+    folded.includes("restric")
+  ) {
+    return "warnings";
+  }
+
+  return null;
+}
+
+function emptyLabelRecord(
+  drug: SelectedDrug,
+  errorCode: DrugLabelRecord["errorCode"],
+  errorMessage: string
+): DrugLabelRecord {
+  return {
+    queryName: drug.name,
+    rxcui: drug.rxcui,
+    slug: drug.slug,
+    found: false,
+    errorCode,
+    errorMessage,
+    genericNames: [],
+    brandNames: [],
+    pharmClasses: [],
+    setId: null,
+    dailyMedUrl: null,
+    hasBoxedWarning: false,
+    boxedWarningText: null,
+    sections: {
+      drug_interactions: [],
+      warnings: [],
+      contraindications: [],
+      boxed_warning: [],
+    },
+  };
+}
+
+async function requestBulaBySlug(
+  slug: string,
+  apiKey: string
+): Promise<{ status: number; data: unknown | null }> {
+  const url = `${PRESCRI_BASE_URL}/bulas/${encodeURIComponent(slug)}`;
+  const response = await fetch(url, {
+    headers: {
+      Accept: "application/json",
+      "x-api-key": apiKey,
+    },
+    next: { revalidate: CACHE_TTL_SECONDS },
+  });
+
+  if (response.status === 404) {
+    return { status: 404, data: null };
+  }
+  if (response.status === 429) {
+    return { status: 429, data: null };
+  }
+  if (!response.ok) {
+    return { status: response.status, data: null };
+  }
+
+  return { status: 200, data: (await response.json()) as unknown };
+}
+
+function parseBulaSections(bula: Record<string, unknown>): DrugLabelRecord["sections"] {
+  const sections: DrugLabelRecord["sections"] = {
+    drug_interactions: [],
+    warnings: [],
+    contraindications: [],
+    boxed_warning: [],
+  };
+
+  const addToBucket = (bucket: LabelSectionKey | null, value: unknown) => {
+    if (!bucket) return;
+    const blocks = extractTextBlocks(value);
+    for (const block of blocks) {
+      if (block && !sections[bucket].includes(block)) {
+        sections[bucket].push(block);
+      }
+    }
+  };
+
+  const rawSecoes = bula.secoes ?? bula.sections ?? bula.conteudo;
+
+  // Case 1: sections returned as an array of objects
+  if (Array.isArray(rawSecoes)) {
+    for (const entry of rawSecoes) {
+      const rec = asRecord(entry);
+      if (!rec) continue;
+      const keyOrTitle =
+        readString(rec.codigo) ||
+        readString(rec.chave) ||
+        readString(rec.key) ||
+        readString(rec.tipo) ||
+        readString(rec.secao) ||
+        readString(rec.titulo) ||
+        readString(rec.title) ||
+        readString(rec.nome);
+      const bucket = classifyPortugueseSectionKey(keyOrTitle);
+      addToBucket(bucket, rec);
+    }
+  } else {
+    // Case 2: sections returned as an object map
+    const secoesObj = asRecord(rawSecoes);
+    if (secoesObj) {
+      for (const [key, value] of Object.entries(secoesObj)) {
+        const bucket = classifyPortugueseSectionKey(key);
+        addToBucket(bucket, value);
+      }
+    }
+  }
+
+  // Case 3: top-level section keys directly on the bula object
+  for (const [key, value] of Object.entries(bula)) {
+    if (key === "secoes" || key === "sections" || key === "conteudo") continue;
+    const bucket = classifyPortugueseSectionKey(key);
+    addToBucket(bucket, value);
+  }
+
+  return sections;
+}
+
+/**
+ * Fetches a structured ANVISA bula from Prescri API for a selected Brazilian medication.
+ * Falls back to `/busca` slug resolution if the provided slug is missing or returns 404.
+ */
+export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRecord> {
+  const apiKey = getPrescriApiKey();
+  if (!apiKey) {
+    return emptyLabelRecord(
+      drug,
+      "MISSING_API_KEY",
+      "ANVISA (BR) label checks require PRESCRI_API_KEY to be configured on the server."
+    );
+  }
+
+  let resolvedSlug = drug.slug?.trim() || slugifyPortuguese(drug.normalizedName || drug.name);
+  let payload: unknown | null = null;
+  let lastStatus = 404;
+
+  try {
+    if (resolvedSlug) {
+      const initial = await requestBulaBySlug(resolvedSlug, apiKey);
+      lastStatus = initial.status;
+      payload = initial.data;
+
+      if (initial.status === 429) {
+        return emptyLabelRecord(
+          drug,
+          "RATE_LIMITED",
+          "Temporary Prescri ANVISA API rate limit reached. Try again shortly."
+        );
+      }
+    }
+
+    // Fallback: resolve canonical slug via /busca if direct slug lookup returned 404
+    if (!payload && lastStatus === 404) {
+      const candidates = await searchPrescriDrugs(drug.name || drug.normalizedName);
+      const fallbackSlug = candidates[0]?.slug;
+      if (fallbackSlug && fallbackSlug !== resolvedSlug) {
+        resolvedSlug = fallbackSlug;
+        const retry = await requestBulaBySlug(resolvedSlug, apiKey);
+        lastStatus = retry.status;
+        payload = retry.data;
+
+        if (retry.status === 429) {
+          return emptyLabelRecord(
+            drug,
+            "RATE_LIMITED",
+            "Temporary Prescri ANVISA API rate limit reached. Try again shortly."
+          );
+        }
+      }
+    }
+  } catch (error) {
+    if (error instanceof PrescriApiError) {
+      return emptyLabelRecord(drug, error.code, error.message);
+    }
+    return emptyLabelRecord(
+      drug,
+      "UPSTREAM_ERROR",
+      `Unable to retrieve the ANVISA bula for ${drug.name} from Prescri right now.`
+    );
+  }
+
+  if (!payload) {
+    const isUpstream = lastStatus >= 500 || lastStatus === 401 || lastStatus === 403;
+    return emptyLabelRecord(
+      drug,
+      isUpstream ? "UPSTREAM_ERROR" : "NOT_FOUND",
+      isUpstream
+        ? `Prescri ANVISA API error (HTTP ${lastStatus}) while querying ${drug.name}.`
+        : `No structured ANVISA bula found for "${drug.name}".`
+    );
+  }
+
+  const root = asRecord(payload);
+  const bula =
+    asRecord(root?.dados) ??
+    asRecord(root?.bula) ??
+    asRecord(root?.data) ??
+    root;
+  if (!bula) {
+    return emptyLabelRecord(
+      drug,
+      "NOT_FOUND",
+      `Unexpected empty bula response for "${drug.name}".`
+    );
+  }
+
+  const sections = parseBulaSections(bula);
+
+  const principioObj = asRecord(bula.principio);
+  const bulaFonteObj = asRecord(bula.bula_fonte);
+
+  const genericNames = readStringArray(
+    principioObj?.nome ??
+      bula.principio_ativo ??
+      bula.principioAtivo ??
+      bula.substancia ??
+      bula.substancias ??
+      bula.ativo
+  );
+  if (genericNames.length === 0) {
+    genericNames.push(drug.name);
+  }
+
+  const brandNames = readStringArray(
+    bulaFonteObj?.medicamento_nome ??
+      bula.nome ??
+      bula.nome_comercial ??
+      bula.nomeComercial ??
+      bula.produto ??
+      bula.medicamento
+  );
+
+  const rawClasses = readStringArray(
+    bula.classe_terapeutica ??
+      bula.classeTerapeutica ??
+      bula.grupo_farmacologico ??
+      bula.grupoFarmacologico ??
+      bula.classes ??
+      bula.categoria
+  );
+
+  const inferredClasses = inferPortuguesePharmClasses([
+    drug.name,
+    drug.normalizedName,
+    ...genericNames,
+  ]);
+
+  const pharmClasses = extractPharmClasses([...rawClasses, ...inferredClasses]);
+
+  const manufacturer =
+    readString(bula.laboratorio) ||
+    readString(bula.empresa) ||
+    readString(bula.fabricante) ||
+    undefined;
+
+  const effectiveTime =
+    readString(bulaFonteObj?.data_publicacao) ||
+    readString(bula.data_atualizacao) ||
+    readString(bula.dataAtualizacao) ||
+    readString(bula.data_publicacao) ||
+    readString(bula.atualizado_em) ||
+    readString(bula.updated_at) ||
+    undefined;
+
+  const bulaUrl =
+    readString(root?.url) ||
+    readString(bula.url) ||
+    readString(bula.bula_url) ||
+    readString(bula.bulaUrl) ||
+    readString(bula.link) ||
+    (resolvedSlug ? `https://remedios.prescri.com.br/bula/${encodeURIComponent(resolvedSlug)}` : null);
+
+  return {
+    queryName: drug.name,
+    rxcui: drug.rxcui,
+    slug: resolvedSlug,
+    found: true,
+    genericNames,
+    brandNames,
+    pharmClasses,
+    setId: resolvedSlug || null,
+    dailyMedUrl: bulaUrl,
+    manufacturer,
+    effectiveTime,
+    hasBoxedWarning: sections.boxed_warning.length > 0,
+    boxedWarningText:
+      sections.boxed_warning.length > 0 ? sections.boxed_warning.join(" ") : null,
+    sections,
+  };
+}

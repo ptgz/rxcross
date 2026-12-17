@@ -1,18 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import { buildInteractionReport } from "@/lib/interactions";
 import { fetchOpenFdaLabel } from "@/lib/openfda";
+import { fetchPrescriBula, getPrescriApiKey } from "@/lib/prescri";
 import { normalizeDrugName, toTitleCase } from "@/lib/rxnorm";
-import type { SelectedDrug } from "@/lib/types";
+import type { Region, SelectedDrug } from "@/lib/types";
 
 interface CheckRequestBody {
+  region?: Region;
   drugs?: Array<{
     rxcui?: string;
+    slug?: string;
     name?: string;
     normalizedName?: string;
   }>;
 }
 
 const MAX_DRUGS_PER_CHECK = 8;
+
+function parseRegion(raw?: string): Region {
+  return raw?.toLowerCase() === "br" ? "br" : "us";
+}
 
 export async function POST(request: NextRequest) {
   let body: CheckRequestBody;
@@ -25,6 +32,8 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
+
+  const region = parseRegion(body.region);
 
   if (!Array.isArray(body.drugs) || body.drugs.length < 2) {
     return NextResponse.json(
@@ -42,6 +51,17 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  if (region === "br" && !getPrescriApiKey()) {
+    return NextResponse.json(
+      {
+        error:
+          "ANVISA (BR) interaction checking requires PRESCRI_API_KEY to be configured on the server.",
+        code: "MISSING_API_KEY",
+      },
+      { status: 503 }
+    );
+  }
+
   // Normalize and deduplicate requested drugs
   const deduped = new Map<string, SelectedDrug>();
   for (const raw of body.drugs) {
@@ -54,6 +74,7 @@ export async function POST(request: NextRequest) {
     if (!deduped.has(normalized)) {
       deduped.set(normalized, {
         rxcui: (raw.rxcui ?? "").trim(),
+        slug: raw.slug?.trim() || undefined,
         name: toTitleCase(normalized),
         normalizedName: normalized,
       });
@@ -69,19 +90,26 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const labels = await Promise.all(drugs.map((drug) => fetchOpenFdaLabel(drug)));
-    const report = buildInteractionReport(drugs, labels);
+    const labels =
+      region === "br"
+        ? await Promise.all(drugs.map((drug) => fetchPrescriBula(drug)))
+        : await Promise.all(drugs.map((drug) => fetchOpenFdaLabel(drug)));
 
-    const statusCode = report.summary.rateLimited && report.summary.drugsNotFound === drugs.length
-      ? 429
-      : 200;
+    const report = buildInteractionReport(drugs, labels, region);
+
+    const statusCode =
+      report.summary.rateLimited && report.summary.drugsNotFound === drugs.length
+        ? 429
+        : 200;
 
     return NextResponse.json(report, { status: statusCode });
   } catch (error) {
     const message =
       error instanceof Error
         ? error.message
-        : "Unexpected error while querying FDA labels in openFDA.";
+        : region === "br"
+          ? "Unexpected error while querying ANVISA bulas via Prescri API."
+          : "Unexpected error while querying FDA labels in openFDA.";
 
     return NextResponse.json(
       {

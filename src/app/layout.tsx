@@ -18,9 +18,9 @@ const newsreader = Newsreader({
 });
 
 export const metadata: Metadata = {
-  title: "RxCross — FDA Drug Label Interaction Checker",
+  title: "RxCross — FDA & ANVISA Drug Label Interaction Checker",
   description:
-    "Clinical cross-referencing of drug interactions, warnings, contraindications, and boxed warnings directly from official FDA drug labels via openFDA and RxNorm.",
+    "Clinical cross-referencing of drug interactions, warnings, contraindications, and boxed warnings directly from official U.S. FDA labels (openFDA / RxNorm) and Brazilian ANVISA bulas (Prescri API).",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

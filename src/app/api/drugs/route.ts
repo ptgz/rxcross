@@ -1,12 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
+import { PrescriApiError, searchPrescriDrugs } from "@/lib/prescri";
 import { searchRxNormDrugs } from "@/lib/rxnorm";
+import type { Region } from "@/lib/types";
+
+function parseRegion(raw: string | null): Region {
+  return raw?.toLowerCase() === "br" ? "br" : "us";
+}
 
 export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams.get("q")?.trim() ?? "";
+  const region = parseRegion(request.nextUrl.searchParams.get("region"));
+  const minLength = region === "br" ? 3 : 2;
 
-  if (query.length < 2) {
+  if (query.length < minLength) {
     return NextResponse.json(
-      { suggestions: [], query },
+      { suggestions: [], query, region },
       { status: 200 }
     );
   }
@@ -18,11 +26,58 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  if (region === "br") {
+    try {
+      const suggestions = await searchPrescriDrugs(query);
+      return NextResponse.json(
+        {
+          query,
+          region,
+          source: "ANVISA (via Prescri API)",
+          suggestions,
+        },
+        {
+          status: 200,
+          headers: {
+            "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=3600",
+          },
+        }
+      );
+    } catch (error) {
+      if (error instanceof PrescriApiError) {
+        return NextResponse.json(
+          {
+            error: error.message,
+            code: error.code,
+            suggestions: [],
+          },
+          { status: error.statusCode }
+        );
+      }
+
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to query the Prescri ANVISA API.";
+
+      return NextResponse.json(
+        {
+          error: "Unable to fetch drug suggestions from ANVISA (Prescri API) right now.",
+          details: message,
+          suggestions: [],
+        },
+        { status: 502 }
+      );
+    }
+  }
+
+  // Default: US (RxNorm IN / MIN)
   try {
     const suggestions = await searchRxNormDrugs(query);
     return NextResponse.json(
       {
         query,
+        region,
         source: "RxNorm (NLM/NIH)",
         suggestions,
       },

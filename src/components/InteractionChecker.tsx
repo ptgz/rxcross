@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { translateDrugName } from "@/lib/drug-aliases";
+import { getDrugSearchCandidates } from "@/lib/drug-aliases";
 import { translations } from "@/lib/i18n";
 import {
   MAX_SHARE_DRUGS,
@@ -132,7 +132,7 @@ export function InteractionChecker({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [urlWarning, setUrlWarning] = useState<string | null>(() =>
     handoff && handoff.unmatchedTerms.length > 0
-      ? translations[region].checker.unmatchedUrlDrugsWarning(
+      ? translations[region].checker.regionFallbackUnmatched(
           handoff.unmatchedTerms
         )
       : null
@@ -359,53 +359,53 @@ export function InteractionChecker({
     try {
       const lookups = await Promise.all(
         sourceDrugs.map(async (drug) => {
-          const translated = translateDrugName(
+          const candidates = getDrugSearchCandidates(
             drug.normalizedName || drug.name,
             targetRegion
           );
-          try {
-            const res = await fetch(
-              `/api/drugs?q=${encodeURIComponent(translated)}&region=${targetRegion}`
-            );
-            const data = (await res.json()) as {
-              suggestions?: DrugSuggestion[];
-              error?: string;
-            };
-            if (!res.ok) {
-              return {
-                term: translated,
-                drug: null as SelectedDrug | null,
-                apiError: data.error ?? null,
+          let apiError: string | null = null;
+
+          for (const candidate of candidates) {
+            try {
+              const res = await fetch(
+                `/api/drugs?q=${encodeURIComponent(candidate)}&region=${targetRegion}`
+              );
+              const data = (await res.json()) as {
+                suggestions?: DrugSuggestion[];
+                error?: string;
               };
+              if (!res.ok) {
+                if (!apiError && data.error) {
+                  apiError = data.error;
+                }
+                continue;
+              }
+              const best = pickBestDrugSuggestion(
+                candidate,
+                data.suggestions ?? []
+              );
+              if (best) {
+                return {
+                  term: drug.name,
+                  drug: {
+                    rxcui: best.rxcui,
+                    slug: best.slug,
+                    name: best.name,
+                    normalizedName: best.normalizedName,
+                  } as SelectedDrug,
+                  apiError: null,
+                };
+              }
+            } catch {
+              // Try next candidate
             }
-            const best = pickBestDrugSuggestion(
-              translated,
-              data.suggestions ?? []
-            );
-            if (!best) {
-              return {
-                term: translated,
-                drug: null as SelectedDrug | null,
-                apiError: null,
-              };
-            }
-            return {
-              term: translated,
-              drug: {
-                rxcui: best.rxcui,
-                slug: best.slug,
-                name: best.name,
-                normalizedName: best.normalizedName,
-              } as SelectedDrug,
-              apiError: null,
-            };
-          } catch {
-            return {
-              term: translated,
-              drug: null as SelectedDrug | null,
-              apiError: null,
-            };
           }
+
+          return {
+            term: drug.name,
+            drug: null as SelectedDrug | null,
+            apiError,
+          };
         })
       );
 

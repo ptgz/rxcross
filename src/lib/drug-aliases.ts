@@ -11,6 +11,8 @@ const CROSS_REGION_ALIASES: AliasEntry[] = [
   { us: "dipyrone", br: "dipirona", usAliases: ["metamizole", "metamizol"] },
   { us: "acetaminophen", br: "paracetamol" },
   { us: "aspirin", br: "ácido acetilsalicílico" },
+  { us: "albuterol", br: "salbutamol" },
+  { us: "epinephrine", br: "adrenalina" },
   { us: "ibuprofen", br: "ibuprofeno" },
   { us: "naproxen", br: "naproxeno" },
   { us: "diclofenac", br: "diclofenaco" },
@@ -21,9 +23,6 @@ const CROSS_REGION_ALIASES: AliasEntry[] = [
   { us: "amoxicillin", br: "amoxicilina" },
   { us: "fluoxetine", br: "fluoxetina" },
   { us: "sertraline", br: "sertralina" },
-  { us: "escitalopram", br: "escitalopram" },
-  { us: "metoprolol", br: "metoprolol" },
-  { us: "lisinopril", br: "lisinopril" },
   { us: "omeprazole", br: "omeprazol" },
 ];
 
@@ -63,18 +62,45 @@ for (const entry of CROSS_REGION_ALIASES) {
   }
 }
 
-/**
- * Translates common active ingredient names between US (English) and BR (Portuguese)
- * in a case- and accent-insensitive way. Falls back to the original trimmed name
- * if no alias mapping exists.
- */
-export function translateDrugName(name: string, targetRegion: Region): string {
-  const trimmed = name.trim();
-  if (!trimmed) return "";
+const EN_TO_PT_SUFFIXES: ReadonlyArray<[RegExp, string]> = [
+  [/cycline$/i, "ciclina"],
+  [/pramine$/i, "pramina"],
+  [/cillin$/i, "cilina"],
+  [/sartan$/i, "sartana"],
+  [/statin$/i, "statina"],
+  [/mycin$/i, "micina"],
+  [/ine$/i, "ina"],
+  [/ide$/i, "ida"],
+  [/ate$/i, "ato"],
+  [/ole$/i, "ol"],
+  [/one$/i, "ona"],
+  [/fen$/i, "feno"],
+  [/xen$/i, "xeno"],
+  [/fan$/i, "fano"],
+];
 
+const PT_TO_EN_SUFFIXES: ReadonlyArray<[RegExp, string]> = [
+  [/statina$/i, "statin"],
+  [/ciclina$/i, "cycline"],
+  [/sartana$/i, "sartan"],
+  [/pramina$/i, "pramine"],
+  [/micina$/i, "mycin"],
+  [/cilina$/i, "cillin"],
+  [/feno$/i, "fen"],
+  [/xeno$/i, "xen"],
+  [/fano$/i, "fan"],
+  [/ina$/i, "ine"],
+  [/ida$/i, "ide"],
+  [/ato$/i, "ate"],
+  [/ona$/i, "one"],
+  [/ol$/i, "ole"],
+];
+
+function lookupExplicitAlias(
+  folded: string,
+  targetRegion: Region
+): string | null {
   const targetMap = targetRegion === "br" ? TO_BR_MAP : TO_US_MAP;
-  const folded = foldKey(trimmed);
-
   const direct = targetMap.get(folded);
   if (direct) return direct;
 
@@ -83,6 +109,94 @@ export function translateDrugName(name: string, targetRegion: Region): string {
     const strippedMatch = targetMap.get(stripped);
     if (strippedMatch) return strippedMatch;
   }
+
+  return null;
+}
+
+function applySuffixSwap(
+  word: string,
+  rules: ReadonlyArray<[RegExp, string]>
+): string {
+  for (const [pattern, replacement] of rules) {
+    if (pattern.test(word)) {
+      return word.replace(pattern, replacement);
+    }
+  }
+  return word;
+}
+
+function heuristicTranslate(name: string, targetRegion: Region): string {
+  const base = stripCommonSaltSuffix(foldKey(name));
+  if (!base) return "";
+
+  if (targetRegion === "br") {
+    let result = applySuffixSwap(base, EN_TO_PT_SUFFIXES);
+    result = result
+      .replace(/ph/g, "f")
+      .replace(/th/g, "t")
+      .replace(/ch(?=[aeiou])/g, "c")
+      .replace(/y/g, "i")
+      .replace(/([lmnprst])\1/g, "$1");
+    return result;
+  }
+
+  return applySuffixSwap(base, PT_TO_EN_SUFFIXES);
+}
+
+/**
+ * Returns an ordered, deduplicated list of search queries to try in the target region:
+ * 1. Explicit alias (accent- and case-insensitive) if one exists
+ * 2. Original name as-is (so identical INN names like escitalopram match safely first)
+ * 3. Heuristic spelling guess (only if different from the above)
+ */
+export function getDrugSearchCandidates(
+  name: string,
+  targetRegion: Region
+): string[] {
+  const trimmed = name.trim();
+  if (!trimmed) return [];
+
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+
+  function add(candidate: string | null) {
+    if (!candidate) return;
+    const cleaned = candidate.trim();
+    if (!cleaned) return;
+    const key = foldKey(cleaned);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    candidates.push(cleaned);
+  }
+
+  const folded = foldKey(trimmed);
+
+  // 1. Explicit alias
+  add(lookupExplicitAlias(folded, targetRegion));
+
+  // 2. Original name as-is
+  add(trimmed);
+
+  // 3. Heuristic spelling guess
+  add(heuristicTranslate(trimmed, targetRegion));
+
+  return candidates;
+}
+
+/**
+ * Translates common active ingredient names between US (English) and BR (Portuguese)
+ * using the explicit alias map first, then falling back to the heuristic spelling guess.
+ */
+export function translateDrugName(name: string, targetRegion: Region): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+
+  const folded = foldKey(trimmed);
+  const explicit = lookupExplicitAlias(folded, targetRegion);
+  if (explicit) return explicit;
+
+  const heuristic = heuristicTranslate(trimmed, targetRegion);
+  if (heuristic && heuristic !== folded) return heuristic;
 
   return trimmed;
 }

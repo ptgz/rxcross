@@ -41,6 +41,7 @@ export interface TranslationDictionary {
     networkError: string;
     hydratingFromUrl: string;
     unmatchedUrlDrugsWarning: (terms: string[]) => string;
+    regionFallbackUnmatched: (names: string[]) => string;
   };
   results: {
     ariaLabel: string;
@@ -170,6 +171,8 @@ export const translations: Record<Region, TranslationDictionary> = {
         terms.length === 1
           ? `Could not match "${terms[0]}" from the shared link in RxNorm.`
           : `Could not match ${terms.map((term) => `"${term}"`).join(", ")} from the shared link in RxNorm.`,
+      regionFallbackUnmatched: (names) =>
+        `Couldn't automatically match ${names.join(", ")} — search manually above.`,
     },
     results: {
       ariaLabel: "Drug label cross-reference results",
@@ -323,6 +326,8 @@ export const translations: Record<Region, TranslationDictionary> = {
         terms.length === 1
           ? `Não foi possível encontrar "${terms[0]}" do link compartilhado na ANVISA.`
           : `Não foi possível encontrar ${terms.map((term) => `"${term}"`).join(", ")} do link compartilhado na ANVISA.`,
+      regionFallbackUnmatched: (names) =>
+        `Não foi possível encontrar ${names.join(", ")} automaticamente — busque manualmente acima.`,
     },
     results: {
       ariaLabel: "Resultados da referência cruzada de bulas",

@@ -113,4 +113,32 @@ describe("POST /api/check input validation", () => {
       expect(data.error).toMatch(/100 characters/i);
     }
   });
+
+  it("returns 400 when rxcui contains non-digit characters", async () => {
+    const invalidRxcuis = ["abc", "../1191", "1191/properties", "1191&limit=1", "1191 22"];
+    for (const rxcui of invalidRxcuis) {
+      const response = await POST(
+        createJsonRequest({
+          drugs: [{ name: "Aspirin", rxcui }, { name: "Ibuprofen" }],
+        })
+      );
+      const data = (await response.json()) as { error?: string };
+      expect(response.status).toBe(400);
+      expect(data.error).toMatch(/rxcui/i);
+    }
+  });
+
+  it("returns 400 when slug contains unsafe characters", async () => {
+    const invalidSlugs = ["../admin", "foo/bar", "dipirona?limit=1", "dipirona sodica", "a.b"];
+    for (const slug of invalidSlugs) {
+      const response = await POST(
+        createJsonRequest({
+          drugs: [{ name: "Dipirona", slug }, { name: "Varfarina" }],
+        })
+      );
+      const data = (await response.json()) as { error?: string };
+      expect(response.status).toBe(400);
+      expect(data.error).toMatch(/slug/i);
+    }
+  });
 });

@@ -4,6 +4,7 @@ import {
   inferPortuguesePharmClasses,
 } from "./pharm-classes";
 import { normalizeDrugName, toTitleCase } from "./rxnorm";
+import { sanitizeExternalUrl } from "./url";
 import type {
   DrugLabelRecord,
   DrugSuggestion,
@@ -404,6 +405,9 @@ async function requestBulaBySlug(
   apiKey: string
 ): Promise<{ status: number; data: unknown | null }> {
   const normalizedSlug = slug.trim().toLowerCase();
+  if (!/^[a-z0-9_-]+$/.test(normalizedSlug)) {
+    return { status: 404, data: null };
+  }
   const url = `${PRESCRI_BASE_URL}/bulas/${encodeURIComponent(normalizedSlug)}`;
   const response = await fetch(url, {
     headers: {
@@ -634,13 +638,14 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
     readString(bula.updated_at) ||
     undefined;
 
-  const bulaUrl =
+  const bulaUrl = sanitizeExternalUrl(
     readString(root?.url) ||
-    readString(bula.url) ||
-    readString(bula.bula_url) ||
-    readString(bula.bulaUrl) ||
-    readString(bula.link) ||
-    (resolvedSlug ? `https://remedios.prescri.com.br/bula/${encodeURIComponent(resolvedSlug)}` : null);
+      readString(bula.url) ||
+      readString(bula.bula_url) ||
+      readString(bula.bulaUrl) ||
+      readString(bula.link) ||
+      (resolvedSlug ? `https://remedios.prescri.com.br/bula/${encodeURIComponent(resolvedSlug)}` : null)
+  );
 
   return {
     queryName: drug.name,

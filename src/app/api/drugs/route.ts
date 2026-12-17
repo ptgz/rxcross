@@ -99,15 +99,9 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Failed to query the Prescri ANVISA API.";
-
       return NextResponse.json(
         {
           error: "Unable to fetch drug suggestions from ANVISA (Prescri API) right now.",
-          details: message,
           suggestions: [],
         },
         {
@@ -137,16 +131,10 @@ export async function GET(request: NextRequest) {
         },
       }
     );
-  } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Failed to query the RxNorm API.";
-
+  } catch {
     return NextResponse.json(
       {
         error: "Unable to fetch drug suggestions from RxNorm right now.",
-        details: message,
         suggestions: [],
       },
       {

@@ -67,14 +67,32 @@ function validateDrugItem(
     }
   }
 
+  const trimmedRxcui =
+    typeof item.rxcui === "string" ? item.rxcui.trim() : undefined;
+  if (trimmedRxcui && !/^\d+$/.test(trimmedRxcui)) {
+    return {
+      ok: false,
+      error: "Medication rxcui must contain only digits when provided.",
+    };
+  }
+
+  const trimmedSlug =
+    typeof item.slug === "string" ? item.slug.trim() : undefined;
+  if (trimmedSlug && !/^[a-zA-Z0-9_-]+$/.test(trimmedSlug)) {
+    return {
+      ok: false,
+      error: "Medication slug contains invalid characters.",
+    };
+  }
+
   return {
     ok: true,
     value: {
       name: trimmedName,
       normalizedName:
         typeof item.normalizedName === "string" ? item.normalizedName.trim() : undefined,
-      rxcui: typeof item.rxcui === "string" ? item.rxcui.trim() : undefined,
-      slug: typeof item.slug === "string" ? item.slug.trim() : undefined,
+      rxcui: trimmedRxcui || undefined,
+      slug: trimmedSlug || undefined,
     },
   };
 }
@@ -219,18 +237,10 @@ export async function POST(request: NextRequest) {
       status: statusCode,
       headers: statusCode >= 400 ? NO_STORE_HEADERS : undefined,
     });
-  } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : region === "br"
-          ? "Unexpected error while querying ANVISA bulas via Prescri API."
-          : "Unexpected error while querying FDA labels in openFDA.";
-
+  } catch {
     return NextResponse.json(
       {
         error: "Unable to complete the interaction check right now.",
-        details: message,
       },
       { status: 502, headers: NO_STORE_HEADERS }
     );

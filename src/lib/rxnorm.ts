@@ -146,9 +146,14 @@ async function fetchRxNormJson<T>(url: string): Promise<T | null> {
 async function resolveRxcuiProperties(
   rxcui: string
 ): Promise<{ rxcui: string; name: string; tty: string } | null> {
+  const trimmed = rxcui.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+
   try {
     const data = await fetchRxNormJson<RxNormPropertiesResponse>(
-      `${RXNORM_BASE_URL}/rxcui/${encodeURIComponent(rxcui)}/properties.json`
+      `${RXNORM_BASE_URL}/rxcui/${encodeURIComponent(trimmed)}/properties.json`
     );
     const props = data?.properties;
     if (props?.rxcui && props?.name && props?.tty) {

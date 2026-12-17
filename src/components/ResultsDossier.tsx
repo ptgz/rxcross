@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { translations, type TranslationDictionary } from "@/lib/i18n";
 import { buildShareUrl } from "@/lib/share-url";
+import { sanitizeExternalUrl } from "@/lib/url";
 import type {
   CheckInteractionsResponse,
   ExcerptMatchType,
@@ -312,9 +313,9 @@ export function ResultsDossier({
                       {sideExpanded ? t.collapseSection : t.showFullSection}
                     </button>
 
-                    {sideExpanded && item.dailyMedUrl && (
+                    {sideExpanded && sanitizeExternalUrl(item.dailyMedUrl) && (
                       <a
-                        href={item.dailyMedUrl}
+                        href={sanitizeExternalUrl(item.dailyMedUrl)!}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
@@ -447,9 +448,9 @@ export function ResultsDossier({
             </span>
           ) : null}
 
-          {isExpanded && match.sourceDailyMedUrl && (
+          {isExpanded && sanitizeExternalUrl(match.sourceDailyMedUrl) && (
             <a
-              href={match.sourceDailyMedUrl}
+              href={sanitizeExternalUrl(match.sourceDailyMedUrl)!}
               target="_blank"
               rel="noopener noreferrer"
               className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink print:hidden"
@@ -964,9 +965,9 @@ export function ResultsDossier({
                     {formatEffectiveDate(drug.effectiveTime) ?? "—"}
                   </td>
                   <td className="py-2 whitespace-nowrap print:py-1.5 print:whitespace-normal">
-                    {drug.dailyMedUrl ? (
+                    {sanitizeExternalUrl(drug.dailyMedUrl) ? (
                       <a
-                        href={drug.dailyMedUrl}
+                        href={sanitizeExternalUrl(drug.dailyMedUrl)!}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"

@@ -1,0 +1,208 @@
+import { stripSaltSuffix } from "./rxnorm";
+import type { DrugLabelRecord, SelectedDrug } from "./types";
+
+const OPENFDA_BASE_URL = "https://api.fda.gov/drug/label.json";
+const CACHE_TTL_SECONDS = 86400;
+
+interface OpenFdaLabelResult {
+  openfda?: {
+    generic_name?: string[];
+    brand_name?: string[];
+    manufacturer_name?: string[];
+    rxcui?: string[];
+  };
+  effective_time?: string;
+  drug_interactions?: string[];
+  warnings?: string[];
+  warnings_and_cautions?: string[];
+  contraindications?: string[];
+  boxed_warning?: string[];
+}
+
+interface OpenFdaResponse {
+  results?: OpenFdaLabelResult[];
+  error?: {
+    code?: string;
+    message?: string;
+  };
+}
+
+function sanitizeFdaQueryValue(value: string): string {
+  return value.replace(/["\\]/g, "").trim();
+}
+
+function buildOpenFdaUrl(searchExpression: string): string {
+  const params = new URLSearchParams({
+    search: searchExpression,
+    limit: "1",
+  });
+
+  const apiKey = process.env.OPENFDA_API_KEY?.trim();
+  if (apiKey) {
+    params.set("api_key", apiKey);
+  }
+
+  return `${OPENFDA_BASE_URL}?${params.toString()}`;
+}
+
+async function queryOpenFda(
+  searchExpression: string
+): Promise<{ status: number; result: OpenFdaLabelResult | null }> {
+  const url = buildOpenFdaUrl(searchExpression);
+  const response = await fetch(url, {
+    headers: { Accept: "application/json" },
+    next: { revalidate: CACHE_TTL_SECONDS },
+  });
+
+  if (response.status === 404) {
+    return { status: 404, result: null };
+  }
+
+  if (response.status === 429) {
+    return { status: 429, result: null };
+  }
+
+  if (!response.ok) {
+    return { status: response.status, result: null };
+  }
+
+  const data = (await response.json()) as OpenFdaResponse;
+  return {
+    status: 200,
+    result: data.results?.[0] ?? null,
+  };
+}
+
+function cleanTextArray(values?: string[]): string[] {
+  if (!Array.isArray(values)) return [];
+  return values
+    .map((entry) => entry.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+/**
+ * Fetches an official FDA Drug Label for a drug using openFDA.
+ * Prioritizes `openfda.generic_name:"..."` and falls back to salt-stripped generic,
+ * substance_name, or brand_name when needed.
+ */
+export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRecord> {
+  const primaryName = sanitizeFdaQueryValue(drug.normalizedName || drug.name);
+  const baseIngredient = sanitizeFdaQueryValue(stripSaltSuffix(primaryName));
+
+  const searchAttempts: string[] = [`openfda.generic_name:"${primaryName}"`];
+
+  if (primaryName.includes("/")) {
+    const andForm = primaryName.replace(/\s*\/\s*/g, " and ");
+    searchAttempts.push(`openfda.generic_name:"${andForm}"`);
+  }
+
+  if (baseIngredient && baseIngredient !== primaryName.toLowerCase()) {
+    searchAttempts.push(`openfda.generic_name:"${baseIngredient}"`);
+  }
+
+  searchAttempts.push(`openfda.substance_name:"${baseIngredient || primaryName}"`);
+  searchAttempts.push(`openfda.brand_name:"${primaryName}"`);
+
+  let matchedResult: OpenFdaLabelResult | null = null;
+  let lastStatus = 404;
+
+  try {
+    for (const expression of searchAttempts) {
+      const { status, result } = await queryOpenFda(expression);
+      lastStatus = status;
+
+      if (status === 429) {
+        return {
+          queryName: drug.name,
+          rxcui: drug.rxcui,
+          found: false,
+          errorCode: "RATE_LIMITED",
+          errorMessage:
+            "Temporary openFDA API rate limit reached. Try again shortly or configure OPENFDA_API_KEY.",
+          genericNames: [],
+          brandNames: [],
+          hasBoxedWarning: false,
+          boxedWarningText: null,
+          sections: {
+            drug_interactions: [],
+            warnings: [],
+            contraindications: [],
+            boxed_warning: [],
+          },
+        };
+      }
+
+      if (result) {
+        matchedResult = result;
+        break;
+      }
+    }
+  } catch {
+    return {
+      queryName: drug.name,
+      rxcui: drug.rxcui,
+      found: false,
+      errorCode: "UPSTREAM_ERROR",
+      errorMessage: `Unable to retrieve the FDA label for ${drug.name} from openFDA right now.`,
+      genericNames: [],
+      brandNames: [],
+      hasBoxedWarning: false,
+      boxedWarningText: null,
+      sections: {
+        drug_interactions: [],
+        warnings: [],
+        contraindications: [],
+        boxed_warning: [],
+      },
+    };
+  }
+
+  if (!matchedResult) {
+    const isUpstream = lastStatus >= 500;
+    return {
+      queryName: drug.name,
+      rxcui: drug.rxcui,
+      found: false,
+      errorCode: isUpstream ? "UPSTREAM_ERROR" : "NOT_FOUND",
+      errorMessage: isUpstream
+        ? `openFDA service unavailable while querying ${drug.name}.`
+        : `No structured FDA drug label found in openFDA for "${drug.name}".`,
+      genericNames: [],
+      brandNames: [],
+      hasBoxedWarning: false,
+      boxedWarningText: null,
+      sections: {
+        drug_interactions: [],
+        warnings: [],
+        contraindications: [],
+        boxed_warning: [],
+      },
+    };
+  }
+
+  const drugInteractions = cleanTextArray(matchedResult.drug_interactions);
+  const warnings = [
+    ...cleanTextArray(matchedResult.warnings),
+    ...cleanTextArray(matchedResult.warnings_and_cautions),
+  ];
+  const contraindications = cleanTextArray(matchedResult.contraindications);
+  const boxedWarning = cleanTextArray(matchedResult.boxed_warning);
+
+  return {
+    queryName: drug.name,
+    rxcui: drug.rxcui,
+    found: true,
+    genericNames: matchedResult.openfda?.generic_name ?? [],
+    brandNames: matchedResult.openfda?.brand_name ?? [],
+    manufacturer: matchedResult.openfda?.manufacturer_name?.[0],
+    effectiveTime: matchedResult.effective_time,
+    hasBoxedWarning: boxedWarning.length > 0,
+    boxedWarningText: boxedWarning.length > 0 ? boxedWarning.join(" ") : null,
+    sections: {
+      drug_interactions: drugInteractions,
+      warnings,
+      contraindications,
+      boxed_warning: boxedWarning,
+    },
+  };
+}

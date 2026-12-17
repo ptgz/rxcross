@@ -1,36 +1,111 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# RxCross — FDA Drug Label Interaction Checker
+
+A clinical web MVP for cross-checking drug interactions directly against official FDA drug labels, built with **Next.js (App Router)**, **TypeScript**, and **Tailwind CSS** — zero database required and ready for one-click deployment on **Vercel**.
+
+---
+
+## Overview & Stack
+
+- **Framework:** Next.js 16 (App Router, Route Handlers, native `fetch` caching with `revalidate: 86400`)
+- **Language:** TypeScript
+- **Styling:** Tailwind CSS v4 with editorial clinical typography (**Newsreader** + **IBM Plex Sans**)
+- **Data Sources:**
+  - **RxNorm REST API (NLM/NIH)** — active ingredient autocomplete, normalization, and `RxCUI` lookup
+  - **openFDA Drug Label API** — structured official FDA prescribing information (`drug_interactions`, `warnings` / `warnings_and_cautions`, `contraindications`, and `boxed_warning`)
+
+---
+
+## Why RxNorm + openFDA (Instead of the Legacy RxNav Interaction API)?
+
+The National Library of Medicine **discontinued the RxNav Drug Interaction API in January 2024**. Rather than relying on deprecated endpoints, proprietary commercial databases, or a custom database for this MVP, **RxCross** combines two active, authoritative public APIs:
+
+1. **RxNorm API (`/REST/drugs.json`, `/REST/approximateTerm.json`, and `/REST/rxcui/{id}/properties.json`)** — used strictly for drug name normalization and `RxCUI` resolution. Suggestions are filtered to pure active ingredients (`IN`) and multi-ingredient combinations (`MIN`), discarding dosage-form and packaged product types (`DFG`, `SCD`, `SBD`, `SCDG`, `SCDF`, `GPCK`, `BPCK`) for clean autocomplete and accurate openFDA matching.
+2. **openFDA Drug Label API (`/drug/label.json`)** — queried in parallel (`Promise.all`) for every selected medication. The backend cross-checks whether Drug B is referenced in Drug A's `drug_interactions`, `contraindications`, `warnings`, or `boxed_warning` sections (and vice versa), returning the exact label excerpts with matched terms highlighted alongside any FDA Boxed Warning alerts.
+
+All external requests use Next.js native server caching (`next: { revalidate: 86400 }`) to minimize latency and respect public API rate limits without requiring a database.
+
+---
+
+## Architecture
+
+### Route Handlers
+- `GET /api/drugs?q=...` — Proxies RxNorm on the server (avoiding CORS), filters strictly to `IN` and `MIN` concepts, deduplicates by normalized name, and ranks exact/prefix matches first.
+- `POST /api/check` — Accepts 2–8 drugs, fetches their FDA labels in parallel from openFDA, performs bidirectional pairwise cross-checking, extracts sentence-aware excerpts, flags `boxed_warning` notices, and returns structured error states for missing labels (`404`) or rate limits (`429`).
+
+### Project Structure
+
+```text
+src/
+├── app/
+│   ├── api/
+│   │   ├── drugs/route.ts      # GET /api/drugs?q=... (RxNorm IN/MIN autocomplete)
+│   │   └── check/route.ts      # POST /api/check (openFDA label cross-checker)
+│   ├── globals.css             # Clinical palette tokens and base styles
+│   ├── layout.tsx              # Newsreader + IBM Plex Sans fonts and metadata
+│   └── page.tsx                # Main checker workspace
+├── components/
+│   ├── DisclaimerBar.tsx       # Fixed educational disclaimer footer
+│   ├── DrugSearchInput.tsx     # Keyboard-accessible RxNorm autocomplete
+│   ├── HighlightedExcerpt.tsx  # Term highlighting inside FDA label excerpts
+│   ├── InteractionChecker.tsx  # Selected chips, one-click examples, check trigger
+│   └── ResultsDossier.tsx      # Summary ledger, Boxed Warnings, pairwise dossier
+└── lib/
+    ├── interactions.ts         # Bidirectional cross-check and excerpt extraction
+    ├── openfda.ts              # openFDA client (revalidate: 86400)
+    ├── rxnorm.ts               # RxNorm client and IN/MIN filtering
+    └── types.ts                # Shared TypeScript interfaces
+```
+
+---
 
 ## Getting Started
 
-First, run the development server:
+### Prerequisites
+- Node.js 20+
+- npm 10+
+
+### Run Locally
 
 ```bash
+# 1. Install dependencies
+npm install
+
+# 2. (Optional) Configure environment variables
+cp .env.example .env.local
+
+# 3. Start the development server
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+To verify the production build:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run build
+npm run start
+```
 
-## Learn More
+---
 
-To learn more about Next.js, take a look at the following resources:
+## Environment Variables
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Copy `.env.example` to `.env.local` if you want higher openFDA rate limits:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Variable | Required | Description |
+| --- | --- | --- |
+| `OPENFDA_API_KEY` | No | Free API key from [openFDA](https://open.fda.gov/apis/authentication/). The app works without a key at 1,000 requests/day; adding a key increases the limit to 120,000 requests/day. |
 
-## Deploy on Vercel
+---
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Deploying to Vercel
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Push this repository to GitHub and import it in Vercel.
+2. *(Optional)* Add `OPENFDA_API_KEY` under **Project Settings → Environment Variables**.
+3. Deploy — no database or additional infrastructure is required.
+
+---
+
+## Educational & Portfolio Disclaimer
+
+This application is an educational and portfolio project powered by public **openFDA** and **RxNorm (NLM/NIH)** data. Textual cross-checking of FDA drug labels is not a comprehensive clinical decision support system and does not replace evaluation by a licensed physician or pharmacist.

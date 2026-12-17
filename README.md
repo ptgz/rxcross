@@ -26,7 +26,7 @@ Skip the empty search box and open a pre-populated cross-reference dossier direc
 - **Language:** TypeScript
 - **Styling:** Tailwind CSS v4 with editorial clinical typography (**Newsreader** + **IBM Plex Sans**)
 - **Testing:** `Vitest` (unit tests for matching, deduplication, shared risks, cross-sensitivity guards, and cross-region drug alias heuristics)
-- **UX Highlights:** Bilingual UI (`EN` / `PT-BR`), shareable URLs (`?region=...&drugs=...`), one-click US ↔ BR region fallback, match-tier filter pills, print/PDF clinical dossier export, and dynamic Open Graph preview (`opengraph-image.tsx`)
+- **UX Highlights:** Bilingual UI (`EN` / `PT-BR`), shareable URLs (`?region=...&drugs=...`), one-click US ↔ BR region fallback, match-tier filter pills, print/PDF clinical dossier export, and generated Open Graph preview (`opengraph-image.tsx`)
 - **Data Sources:**
   - **US (`US (FDA)`):**
     - **RxNorm REST API (NLM/NIH)** — active ingredient autocomplete, normalization, and `RxCUI` lookup
@@ -89,7 +89,7 @@ src/
 │   ├── globals.css                # Clinical palette tokens, print rules, and base styles
 │   ├── icon.svg                   # Application favicon / brand mark
 │   ├── layout.tsx                 # Newsreader + IBM Plex Sans fonts and metadataBase
-│   ├── opengraph-image.tsx        # Dynamic Open Graph preview image (1200×630)
+│   ├── opengraph-image.tsx        # Generated Open Graph preview image (1200×630)
 │   ├── page.tsx                   # Main checker workspace
 │   └── twitter-image.tsx          # Dynamic Twitter/X summary card image
 ├── components/

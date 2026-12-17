@@ -3,6 +3,7 @@ import { buildInteractionReport } from "@/lib/interactions";
 import { fetchOpenFdaLabel } from "@/lib/openfda";
 import { fetchPrescriBula, getPrescriApiKey } from "@/lib/prescri";
 import { createRateLimiter, getClientIp } from "@/lib/rate-limit";
+import { parseExplicitRegion } from "@/lib/region";
 import { normalizeDrugName, toTitleCase } from "@/lib/rxnorm";
 import type { Region, SelectedDrug } from "@/lib/types";
 
@@ -24,10 +25,6 @@ const checkRateLimiter = createRateLimiter({
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parseRegion(raw?: string): Region {
-  return raw?.toLowerCase() === "br" ? "br" : "us";
 }
 
 function validateDrugItem(
@@ -119,14 +116,25 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  if (body.region !== undefined && typeof body.region !== "string") {
-    return NextResponse.json(
-      { error: "Invalid region parameter. Expected 'us' or 'br'." },
-      { status: 400, headers: NO_STORE_HEADERS }
-    );
-  }
+  let region: Region = "us";
+  if (body.region !== undefined) {
+    if (typeof body.region !== "string") {
+      return NextResponse.json(
+        { error: "Invalid region parameter. Expected 'us' or 'br'." },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
 
-  const region = parseRegion(body.region as string | undefined);
+    const parsedRegion = parseExplicitRegion(body.region);
+    if (!parsedRegion) {
+      return NextResponse.json(
+        { error: "Invalid region parameter. Expected 'us' or 'br'." },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    region = parsedRegion;
+  }
 
   if (!Array.isArray(body.drugs) || body.drugs.length < 2) {
     return NextResponse.json(

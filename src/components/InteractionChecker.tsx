@@ -114,6 +114,8 @@ interface InteractionCheckerProps {
   onRegionFallback?: (handoff: RegionFallbackHandoff) => void;
   onSelectedDrugsChange?: (drugs: SelectedDrug[]) => void;
   isExternalSwitchingRegion?: boolean;
+  externalError?: string | null;
+  onClearExternalError?: () => void;
 }
 
 export function InteractionChecker({
@@ -122,6 +124,8 @@ export function InteractionChecker({
   onRegionFallback,
   onSelectedDrugsChange,
   isExternalSwitchingRegion = false,
+  externalError = null,
+  onClearExternalError,
 }: InteractionCheckerProps) {
   const [handoff] = useState<RegionFallbackHandoff | null>(() =>
     initialHandoff?.targetRegion === region ? initialHandoff : null
@@ -161,6 +165,7 @@ export function InteractionChecker({
       return [...prev, drug];
     });
     setErrorMessage(null);
+    onClearExternalError?.();
     setUrlWarning(null);
   }
 
@@ -170,6 +175,7 @@ export function InteractionChecker({
     );
     setReport(null);
     setErrorMessage(null);
+    onClearExternalError?.();
     setUrlWarning(null);
   }
 
@@ -177,6 +183,7 @@ export function InteractionChecker({
     setSelectedDrugs([]);
     setReport(null);
     setErrorMessage(null);
+    onClearExternalError?.();
     setUrlWarning(null);
     replaceShareUrl(region, []);
   }
@@ -191,6 +198,7 @@ export function InteractionChecker({
       replaceShareUrl(region, drugsToCheck);
       setIsChecking(true);
       setErrorMessage(null);
+      onClearExternalError?.();
 
       try {
         const response = await fetch("/api/check", {
@@ -225,7 +233,7 @@ export function InteractionChecker({
         }
       }
     },
-    [region, t.apiErrorFallback, t.minDrugsError, t.networkError]
+    [onClearExternalError, region, t.apiErrorFallback, t.minDrugsError, t.networkError]
   );
 
   // Hydrate drugs from ?drugs=... on initial mount (or run a region-fallback handoff) and auto-run the check
@@ -363,6 +371,7 @@ export function InteractionChecker({
 
     setIsSwitchingRegion(true);
     setErrorMessage(null);
+    onClearExternalError?.();
 
     try {
       const { drugs, unmatchedTerms, firstApiError } =
@@ -394,6 +403,7 @@ export function InteractionChecker({
   const switchingRegion = isSwitchingRegion || isExternalSwitchingRegion;
   const isBusy = isChecking || isHydratingFromUrl || switchingRegion;
   const canCheck = selectedDrugs.length >= 2 && !isBusy;
+  const displayedError = errorMessage ?? externalError;
 
   return (
     <div>
@@ -520,12 +530,12 @@ export function InteractionChecker({
           </p>
         )}
 
-        {errorMessage && (
+        {displayedError && (
           <p
             role="alert"
             className="mt-4 rounded-sm border border-crimson-border bg-crimson-soft px-3.5 py-2.5 text-sm text-crimson"
           >
-            {errorMessage}
+            {displayedError}
           </p>
         )}
       </div>

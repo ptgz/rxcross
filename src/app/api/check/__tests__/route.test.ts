@@ -46,6 +46,19 @@ describe("POST /api/check input validation", () => {
     expect(response.status).toBe(400);
   });
 
+  it("returns 400 when region is an unsupported string such as 'eu'", async () => {
+    const response = await POST(
+      createJsonRequest({
+        region: "eu",
+        drugs: [{ name: "Aspirin" }, { name: "Ibuprofen" }],
+      })
+    );
+    const data = (await response.json()) as { error?: string };
+
+    expect(response.status).toBe(400);
+    expect(data.error).toMatch(/expected 'us' or 'br'/i);
+  });
+
   it("returns 400 when fewer than 2 drugs are provided", async () => {
     for (const drugs of [undefined, [], [{ name: "Aspirin" }]]) {
       const response = await POST(createJsonRequest({ drugs }));

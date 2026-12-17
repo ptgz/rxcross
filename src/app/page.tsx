@@ -2,8 +2,6 @@ import { headers } from "next/headers";
 import { RxCrossWorkspace } from "@/components/RxCrossWorkspace";
 import { resolveInitialRegion } from "@/lib/region";
 
-export const instant = false;
-
 export default async function HomePage({
   searchParams,
 }: {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { resolveDrugsForRegion } from "@/lib/drug-aliases";
 import { translations } from "@/lib/i18n";
@@ -36,6 +36,12 @@ export function RxCrossWorkspace({
     useState<RegionFallbackHandoff | null>(null);
   const [activeDrugs, setActiveDrugs] = useState<SelectedDrug[]>([]);
   const [isSwitchingRegion, setIsSwitchingRegion] = useState(false);
+  const [regionSwitchError, setRegionSwitchError] = useState<string | null>(
+    null
+  );
+  const clearRegionSwitchError = useCallback(() => {
+    setRegionSwitchError(null);
+  }, []);
   const region = useSyncExternalStore(
     subscribeRegion,
     () => {
@@ -54,6 +60,8 @@ export function RxCrossWorkspace({
   async function handleRegionChange(nextRegion: Region) {
     if (nextRegion === region || isSwitchingRegion) return;
 
+    setRegionSwitchError(null);
+
     if (activeDrugs.length === 0) {
       setPendingHandoff(null);
       replaceShareUrl(nextRegion, []);
@@ -63,21 +71,28 @@ export function RxCrossWorkspace({
 
     setIsSwitchingRegion(true);
     try {
-      const { drugs, unmatchedTerms } = await resolveDrugsForRegion(
-        activeDrugs,
-        nextRegion
-      );
+      const { drugs, unmatchedTerms, firstApiError } =
+        await resolveDrugsForRegion(activeDrugs, nextRegion);
+
+      if (drugs.length === 0 && firstApiError) {
+        setRegionSwitchError(firstApiError);
+        return;
+      }
+
       handleRegionFallback({
         targetRegion: nextRegion,
         drugs,
         unmatchedTerms,
       });
+    } catch {
+      setRegionSwitchError(t.checker.networkError);
     } finally {
       setIsSwitchingRegion(false);
     }
   }
 
   function handleRegionFallback(handoff: RegionFallbackHandoff) {
+    setRegionSwitchError(null);
     setPendingHandoff(handoff);
     replaceShareUrl(handoff.targetRegion, handoff.drugs);
     window.dispatchEvent(new Event(REGION_CHANGE_EVENT));
@@ -152,6 +167,8 @@ export function RxCrossWorkspace({
           onRegionFallback={handleRegionFallback}
           onSelectedDrugsChange={setActiveDrugs}
           isExternalSwitchingRegion={isSwitchingRegion}
+          externalError={regionSwitchError}
+          onClearExternalError={clearRegionSwitchError}
         />
       </main>
 

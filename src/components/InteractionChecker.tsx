@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { resolveDrugsForRegion } from "@/lib/drug-aliases";
 import { translations } from "@/lib/i18n";
 import {
+  isSameSelectedDrug,
   MAX_SHARE_DRUGS,
   parseShareDrugsParam,
   pickBestDrugSuggestion,
@@ -154,19 +155,24 @@ export function InteractionChecker({
     onSelectedDrugsChange?.(selectedDrugs);
   }, [selectedDrugs, onSelectedDrugsChange]);
 
-  function handleAddDrug(drug: SelectedDrug) {
+  function handleAddDrugs(drugsToAdd: SelectedDrug[]) {
+    if (drugsToAdd.length === 0) return;
     setSelectedDrugs((prev) => {
-      if (prev.length >= MAX_DRUGS) return prev;
-      const exists = prev.some(
-        (d) =>
-          d.normalizedName.toLowerCase() === drug.normalizedName.toLowerCase()
-      );
-      if (exists) return prev;
-      return [...prev, drug];
+      const next = [...prev];
+      for (const drug of drugsToAdd) {
+        if (next.length >= MAX_DRUGS) break;
+        if (next.some((d) => isSameSelectedDrug(d, drug))) continue;
+        next.push(drug);
+      }
+      return next;
     });
     setErrorMessage(null);
     onClearExternalError?.();
     setUrlWarning(null);
+  }
+
+  function handleAddDrug(drug: SelectedDrug) {
+    handleAddDrugs([drug]);
   }
 
   function handleRemoveDrug(normalizedName: string) {
@@ -313,16 +319,8 @@ export function InteractionChecker({
             unmatched.push(item.term);
             continue;
           }
-          const isDuplicate = resolved.some(
-            (existing) =>
-              existing.normalizedName.toLowerCase() ===
-                item.drug!.normalizedName.toLowerCase() ||
-              (existing.rxcui &&
-                item.drug!.rxcui &&
-                existing.rxcui === item.drug!.rxcui) ||
-              (existing.slug &&
-                item.drug!.slug &&
-                existing.slug === item.drug!.slug)
+          const isDuplicate = resolved.some((existing) =>
+            isSameSelectedDrug(existing, item.drug!)
           );
           if (!isDuplicate && resolved.length < MAX_DRUGS) {
             resolved.push(item.drug);
@@ -415,6 +413,7 @@ export function InteractionChecker({
             selectedDrugs={selectedDrugs}
             maxDrugs={MAX_DRUGS}
             onSelect={handleAddDrug}
+            onSelectMany={handleAddDrugs}
           />
         </div>
 
@@ -496,9 +495,17 @@ export function InteractionChecker({
                 type="button"
                 disabled={isBusy}
                 onClick={() => handleRunExample(example.drugs)}
-                className="rounded-sm border border-border bg-paper px-2.5 py-1 text-xs text-ink transition-colors hover:border-accent hover:bg-accent-soft hover:text-accent disabled:opacity-50"
+                className="group inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-border-strong bg-surface px-2.5 py-1 text-xs font-medium text-ink shadow-xs transition-all hover:-translate-y-0.5 hover:border-accent hover:bg-accent-soft hover:text-accent hover:shadow-sm active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
                 title={example.note}
               >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 12 12"
+                  fill="currentColor"
+                  className="h-2.5 w-2.5 shrink-0 text-accent transition-transform group-hover:translate-x-0.5"
+                >
+                  <path d="M3 2.25a.5.5 0 0 1 .76-.43l6 3.75a.5.5 0 0 1 0 .86l-6 3.75A.5.5 0 0 1 3 9.75v-7.5Z" />
+                </svg>
                 {example.label}
               </button>
             ))}

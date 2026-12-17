@@ -27,6 +27,10 @@ export interface TranslationDictionary {
     emptyPrefix: string;
     emptySuffix: string;
     emptyExamples: [string, string];
+    multiAddTitle: (count: number, names: string) => string;
+    multiAddSubtitle: string;
+    multiAddLoading: (count: number) => string;
+    multiAddNotFound: (terms: string[]) => string;
   };
   checker: {
     selectedMedications: string;
@@ -154,7 +158,7 @@ export const translations: Record<Region, TranslationDictionary> = {
     },
     search: {
       label: "Add medication (active ingredient)",
-      placeholder: "e.g., Warfarin, Ibuprofen, Simvastatin, Clarithromycin...",
+      placeholder: "Type one drug at a time (e.g., Warfarin)...",
       limitPlaceholder: (max) => `Limit of ${max} medications reached`,
       minCharsHint: (min) => `Type at least ${min} characters to search`,
       searching: "Searching",
@@ -164,6 +168,11 @@ export const translations: Record<Region, TranslationDictionary> = {
       emptyPrefix: "No active ingredients found in RxNorm for",
       emptySuffix: "Check the generic spelling (e.g.,",
       emptyExamples: ["Acetaminophen", "Metformin"],
+      multiAddTitle: (count, names) => `Add all ${count} drugs: ${names}`,
+      multiAddSubtitle: "Click or press Enter to look up and add each one",
+      multiAddLoading: (count) => `Looking up ${count} drugs...`,
+      multiAddNotFound: (terms) =>
+        `Could not find: ${terms.map((term) => `"${term}"`).join(", ")}.`,
     },
     checker: {
       selectedMedications: "Selected medications",
@@ -171,7 +180,7 @@ export const translations: Record<Region, TranslationDictionary> = {
       emptyList:
         "No medications added yet. Search above or try a one-click clinical example below.",
       removeDrugAriaLabel: (name) => `Remove ${name}`,
-      tryExample: "Try example:",
+      tryExample: "Click to try:",
       checkButton: "Check interactions",
       checkingButton: "Checking labels...",
       minDrugsError: "Add at least 2 medications to check for interactions.",
@@ -318,7 +327,7 @@ export const translations: Record<Region, TranslationDictionary> = {
     },
     search: {
       label: "Adicionar medicamento (princípio ativo ou nome ANVISA)",
-      placeholder: "ex.: Dipirona, Ibuprofeno, Escitalopram, Varfarina...",
+      placeholder: "Digite um medicamento por vez (ex.: Dipirona)...",
       limitPlaceholder: (max) => `Limite de ${max} medicamentos atingido`,
       minCharsHint: (min) => `Digite pelo menos ${min} caracteres para buscar`,
       searching: "Buscando",
@@ -329,6 +338,13 @@ export const translations: Record<Region, TranslationDictionary> = {
       emptyPrefix: "Nenhum medicamento encontrado na ANVISA (Prescri API) para",
       emptySuffix: "Tente o nome genérico em português (ex.:",
       emptyExamples: ["Dipirona", "Ibuprofeno"],
+      multiAddTitle: (count, names) =>
+        `Adicionar os ${count} medicamentos: ${names}`,
+      multiAddSubtitle:
+        "Clique ou pressione Enter para buscar e adicionar cada um",
+      multiAddLoading: (count) => `Buscando ${count} medicamentos...`,
+      multiAddNotFound: (terms) =>
+        `Não foi possível encontrar: ${terms.map((term) => `"${term}"`).join(", ")}.`,
     },
     checker: {
       selectedMedications: "Medicamentos selecionados",
@@ -336,7 +352,7 @@ export const translations: Record<Region, TranslationDictionary> = {
       emptyList:
         "Nenhum medicamento adicionado ainda. Busque acima ou teste um exemplo clínico abaixo.",
       removeDrugAriaLabel: (name) => `Remover ${name}`,
-      tryExample: "Testar exemplo:",
+      tryExample: "Clique para testar:",
       checkButton: "Verificar interações",
       checkingButton: "Verificando bulas...",
       minDrugsError:

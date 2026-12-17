@@ -2,6 +2,11 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { translations } from "@/lib/i18n";
+import {
+  isSameSelectedDrug,
+  parseMultiDrugQuery,
+  pickBestDrugSuggestion,
+} from "@/lib/share-url";
 import type { DrugSuggestion, Region, SelectedDrug } from "@/lib/types";
 
 const MAX_CACHE_ENTRIES = 100;
@@ -22,6 +27,7 @@ interface DrugSearchInputProps {
   selectedDrugs: SelectedDrug[];
   maxDrugs: number;
   onSelect: (drug: SelectedDrug) => void;
+  onSelectMany?: (drugs: SelectedDrug[]) => void;
 }
 
 export function DrugSearchInput({
@@ -29,22 +35,28 @@ export function DrugSearchInput({
   selectedDrugs,
   maxDrugs,
   onSelect,
+  onSelectMany,
 }: DrugSearchInputProps) {
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<DrugSuggestion[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isResolvingMulti, setIsResolvingMulti] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [multiNotice, setMultiNotice] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const multiAbortRef = useRef<AbortController | null>(null);
   const listboxId = useId();
   const isAtLimit = selectedDrugs.length >= maxDrugs;
   const isBr = region === "br";
   const t = translations[region].search;
   const minQueryLength = isBr ? 3 : 2;
   const debounceMs = isBr ? 400 : 260;
+  const multiTerms = parseMultiDrugQuery(query);
+  const isMultiMode = multiTerms.length >= 2;
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -57,11 +69,18 @@ export function DrugSearchInput({
       }
     }
     document.addEventListener("mousedown", handleOutsideClick);
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      multiAbortRef.current?.abort();
+    };
   }, []);
 
   // Debounced search against GET /api/drugs?q=...&region=us|br
   useEffect(() => {
+    if (parseMultiDrugQuery(query).length >= 2 || isResolvingMulti) {
+      return;
+    }
+
     const normalizedQuery = query.trim().toLowerCase();
     if (normalizedQuery.length < minQueryLength) {
       return;
@@ -116,16 +135,10 @@ export function DrugSearchInput({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, region, minQueryLength, debounceMs, t]);
+  }, [query, region, minQueryLength, debounceMs, t, isResolvingMulti]);
 
   function isAlreadySelected(suggestion: DrugSuggestion): boolean {
-    return selectedDrugs.some(
-      (item) =>
-        item.normalizedName.toLowerCase() ===
-          suggestion.normalizedName.toLowerCase() ||
-        (item.rxcui && suggestion.rxcui && item.rxcui === suggestion.rxcui) ||
-        (item.slug && suggestion.slug && item.slug === suggestion.slug)
-    );
+    return selectedDrugs.some((item) => isSameSelectedDrug(item, suggestion));
   }
 
   function handleChoose(suggestion: DrugSuggestion) {
@@ -138,12 +151,135 @@ export function DrugSearchInput({
     });
     setQuery("");
     setSuggestions([]);
+    setMultiNotice(null);
     setIsOpen(false);
     setActiveIndex(-1);
     inputRef.current?.focus();
   }
 
+  async function lookupTermSuggestion(
+    term: string,
+    signal: AbortSignal
+  ): Promise<DrugSuggestion | null> {
+    const normalized = term.trim().toLowerCase();
+    const cacheKey = `${region}:${normalized}`;
+    const cached = drugSearchCache.get(cacheKey);
+    if (cached) {
+      return pickBestDrugSuggestion(term, cached);
+    }
+
+    const res = await fetch(
+      `/api/drugs?q=${encodeURIComponent(normalized)}&region=${region}`,
+      { signal }
+    );
+    if (!res.ok) {
+      return null;
+    }
+    const data = (await res.json()) as {
+      suggestions?: DrugSuggestion[];
+    };
+    const list = data.suggestions ?? [];
+    setCachedSuggestions(cacheKey, list);
+    return pickBestDrugSuggestion(term, list);
+  }
+
+  async function handleChooseMulti() {
+    if (isAtLimit || isResolvingMulti || multiTerms.length < 2) return;
+
+    multiAbortRef.current?.abort();
+    const controller = new AbortController();
+    multiAbortRef.current = controller;
+
+    setIsResolvingMulti(true);
+    setErrorMessage(null);
+    setMultiNotice(null);
+
+    try {
+      const lookups = await Promise.all(
+        multiTerms.map(async (term) => {
+          try {
+            const best = await lookupTermSuggestion(term, controller.signal);
+            if (!best) {
+              return { term, drug: null as SelectedDrug | null };
+            }
+            return {
+              term,
+              drug: {
+                rxcui: best.rxcui,
+                slug: best.slug,
+                name: best.name,
+                normalizedName: best.normalizedName,
+              } as SelectedDrug,
+            };
+          } catch (err) {
+            if ((err as Error).name === "AbortError") {
+              throw err;
+            }
+            return { term, drug: null as SelectedDrug | null };
+          }
+        })
+      );
+
+      if (controller.signal.aborted) return;
+
+      const resolved: SelectedDrug[] = [];
+      const unmatched: string[] = [];
+
+      for (const item of lookups) {
+        if (!item.drug) {
+          unmatched.push(item.term);
+          continue;
+        }
+        const isDuplicate =
+          selectedDrugs.some((existing) =>
+            isSameSelectedDrug(existing, item.drug!)
+          ) ||
+          resolved.some((existing) => isSameSelectedDrug(existing, item.drug!));
+
+        if (!isDuplicate && selectedDrugs.length + resolved.length < maxDrugs) {
+          resolved.push(item.drug);
+        }
+      }
+
+      if (resolved.length > 0) {
+        if (onSelectMany) {
+          onSelectMany(resolved);
+        } else {
+          resolved.forEach(onSelect);
+        }
+      }
+
+      setQuery("");
+      setSuggestions([]);
+      setIsOpen(false);
+      setActiveIndex(-1);
+      if (unmatched.length > 0) {
+        setMultiNotice(t.multiAddNotFound(unmatched));
+      }
+      inputRef.current?.focus();
+    } catch (err) {
+      if ((err as Error).name !== "AbortError") {
+        setErrorMessage(t.networkError);
+        setIsOpen(true);
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsResolvingMulti(false);
+      }
+    }
+  }
+
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (isMultiMode) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void handleChooseMulti();
+      } else if (event.key === "Escape") {
+        setIsOpen(false);
+      }
+      return;
+    }
+
     if (!isOpen) return;
 
     if (event.key === "ArrowDown") {
@@ -209,6 +345,17 @@ export function DrugSearchInput({
           onChange={(e) => {
             const nextValue = e.target.value;
             setQuery(nextValue);
+            setMultiNotice(null);
+
+            if (parseMultiDrugQuery(nextValue).length >= 2) {
+              setSuggestions([]);
+              setErrorMessage(null);
+              setIsLoading(false);
+              setActiveIndex(0);
+              setIsOpen(true);
+              return;
+            }
+
             const normalizedNext = nextValue.trim().toLowerCase();
             if (normalizedNext.length < minQueryLength) {
               setSuggestions([]);
@@ -229,7 +376,7 @@ export function DrugSearchInput({
             }
           }}
           onFocus={() => {
-            if (suggestions.length > 0 || errorMessage) {
+            if (isMultiMode || suggestions.length > 0 || errorMessage) {
               setIsOpen(true);
             }
           }}
@@ -252,9 +399,20 @@ export function DrugSearchInput({
         )}
       </div>
 
-      {query.trim().length > 0 && query.trim().length < minQueryLength && (
-        <p className="mt-1.5 text-xs text-muted">
-          {t.minCharsHint(minQueryLength)}
+      {!isMultiMode &&
+        query.trim().length > 0 &&
+        query.trim().length < minQueryLength && (
+          <p className="mt-1.5 text-xs text-muted">
+            {t.minCharsHint(minQueryLength)}
+          </p>
+        )}
+
+      {multiNotice && (
+        <p
+          role="status"
+          className="mt-2 rounded-sm border border-amber-border bg-amber-highlight/45 px-3 py-2 text-xs text-amber-ink"
+        >
+          {multiNotice}
         </p>
       )}
 
@@ -264,7 +422,40 @@ export function DrugSearchInput({
           role="listbox"
           className="absolute z-20 mt-1.5 w-full overflow-hidden rounded-md border border-border-strong bg-surface shadow-[0_8px_24px_rgba(20,34,32,0.08)]"
         >
-          {errorMessage ? (
+          {isMultiMode ? (
+            <ul className="divide-y divide-border/60">
+              <li
+                id={`${listboxId}-opt-0`}
+                role="option"
+                aria-selected={true}
+                aria-disabled={isResolvingMulti}
+              >
+                <button
+                  type="button"
+                  disabled={isResolvingMulti}
+                  onClick={() => void handleChooseMulti()}
+                  className="flex w-full items-center justify-between gap-3 bg-accent-soft/75 px-4 py-3 text-left text-sm text-ink transition-colors hover:bg-accent-soft disabled:cursor-wait disabled:opacity-80"
+                >
+                  <span className="min-w-0">
+                    <span className="block font-medium text-ink">
+                      {isResolvingMulti
+                        ? t.multiAddLoading(multiTerms.length)
+                        : t.multiAddTitle(
+                            multiTerms.length,
+                            multiTerms.join(", ")
+                          )}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-muted">
+                      {t.multiAddSubtitle}
+                    </span>
+                  </span>
+                  {isResolvingMulti && (
+                    <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
+                  )}
+                </button>
+              </li>
+            </ul>
+          ) : errorMessage ? (
             <div className="px-4 py-3 text-sm text-crimson">{errorMessage}</div>
           ) : suggestions.length === 0 && !isLoading ? (
             <div className="px-4 py-3 text-sm text-muted">

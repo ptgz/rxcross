@@ -109,6 +109,46 @@ export function replaceShareUrl(
 }
 
 /**
+ * Parses a multi-drug search query separated by `+` or `,` into trimmed terms.
+ * Returns terms only when there are 2 to MAX_SHARE_DRUGS (8) non-empty terms,
+ * each at least 2 characters long; otherwise returns [].
+ */
+export function parseMultiDrugQuery(raw: string): string[] {
+  if (!raw || (!raw.includes("+") && !raw.includes(","))) {
+    return [];
+  }
+
+  const terms = raw
+    .split(/[+,]/)
+    .map((part) => part.replace(/\s+/g, " ").trim())
+    .filter((part) => part.length > 0);
+
+  if (terms.length < 2 || terms.length > MAX_SHARE_DRUGS) {
+    return [];
+  }
+
+  if (terms.some((term) => term.length < 2)) {
+    return [];
+  }
+
+  return terms;
+}
+
+/**
+ * Returns true if two drug records represent the same medication.
+ */
+export function isSameSelectedDrug(
+  a: Pick<SelectedDrug, "normalizedName" | "rxcui" | "slug">,
+  b: Pick<SelectedDrug, "normalizedName" | "rxcui" | "slug">
+): boolean {
+  return (
+    a.normalizedName.toLowerCase() === b.normalizedName.toLowerCase() ||
+    Boolean(a.rxcui && b.rxcui && a.rxcui === b.rxcui) ||
+    Boolean(a.slug && b.slug && a.slug === b.slug)
+  );
+}
+
+/**
  * Picks the best matching suggestion from `/api/drugs` for a URL drug term.
  */
 export function pickBestDrugSuggestion(

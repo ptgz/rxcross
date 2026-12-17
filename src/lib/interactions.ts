@@ -54,7 +54,7 @@ function getMatchSortGroup(match: LabelExcerptMatch): number {
   return 2;
 }
 
-const CROSS_SENSITIVITY_WINDOW_CHARS = 160;
+const CROSS_SENSITIVITY_WINDOW_CHARS = 180;
 
 const CROSS_SENSITIVITY_CUES = [
   // PT-BR
@@ -86,9 +86,43 @@ const CROSS_SENSITIVITY_CUES = [
 const CROSS_SENSITIVITY_CUE_REGEX = new RegExp(
   `(?<![a-z0-9])(?:${CROSS_SENSITIVITY_CUES.map((c) =>
     c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  ).join("|")}|ex\\.?:|e\\.g\\.)`,
+  ).join("|")})(?![a-z0-9])`,
   "i"
 );
+
+/**
+ * Extracts a tight, sentence- and section-bounded clause around a match so
+ * hypersensitivity cues from adjacent headings or unrelated sentences don't bleed in.
+ */
+function extractCrossSensitivityContext(
+  text: string,
+  matchStart: number,
+  matchEnd: number
+): string {
+  const rawStart = Math.max(0, matchStart - CROSS_SENSITIVITY_WINDOW_CHARS);
+  const rawEnd = Math.min(text.length, matchEnd + CROSS_SENSITIVITY_WINDOW_CHARS);
+
+  let before = text.slice(rawStart, matchStart);
+  let after = text.slice(matchEnd, rawEnd);
+
+  // Stop scanning backward at sentence boundaries, newlines, bullets, or numbered headings (e.g. "4.1 ")
+  const backwardBoundary = /(?:\r?\n|[•▪◦]|[.!?;]\s+|\b\d+\.\d+\s+)/g;
+  let lastBoundaryEnd = 0;
+  let bMatch: RegExpExecArray | null;
+  while ((bMatch = backwardBoundary.exec(before)) !== null) {
+    lastBoundaryEnd = bMatch.index + bMatch[0].length;
+  }
+  before = before.slice(lastBoundaryEnd);
+
+  // Stop scanning forward at sentence boundaries, newlines, bullets, or numbered headings
+  const forwardBoundary = /(?:\r?\n|[•▪◦]|[.!?;](?:\s|$)|\b\d+\.\d+\s+)/;
+  const fMatch = forwardBoundary.exec(after);
+  if (fMatch) {
+    after = after.slice(0, fMatch.index);
+  }
+
+  return `${before}${text.slice(matchStart, matchEnd)}${after}`.trim();
+}
 
 function hasCrossSensitivityCue(contextWindow: string): boolean {
   if (!contextWindow) return false;
@@ -371,9 +405,7 @@ function extractExcerptsFromText(
       snippetTerms.add(snippet.slice(sStart, sEnd).toLowerCase());
     }
 
-    const contextStart = Math.max(0, m.index - CROSS_SENSITIVITY_WINDOW_CHARS);
-    const contextEnd = Math.min(text.length, m.end + CROSS_SENSITIVITY_WINDOW_CHARS);
-    const contextWindow = text.slice(contextStart, contextEnd);
+    const contextWindow = extractCrossSensitivityContext(text, m.index, m.end);
 
     results.push({
       excerpt: snippet,
@@ -403,6 +435,10 @@ function findDirectionalMatches(
 
   const directMatches: LabelExcerptMatch[] = [];
   const classMatches: LabelExcerptMatch[] = [];
+  const seenExcerpts = new Set<string>();
+
+  const normalizeExcerptKey = (section: LabelSectionKey, excerpt: string) =>
+    `${section}::${excerpt.replace(/\s+/g, " ").trim().toLowerCase()}`;
 
   for (const section of SEARCHABLE_SECTIONS) {
     const blocks = sourceLabel.sections[section] ?? [];
@@ -418,6 +454,10 @@ function findDirectionalMatches(
     if (directTerms.length > 0) {
       const excerpts = extractExcerptsFromText(combinedText, directTerms, 2);
       for (const item of excerpts) {
+        const excerptKey = normalizeExcerptKey(section, item.excerpt);
+        if (seenExcerpts.has(excerptKey)) continue;
+        seenExcerpts.add(excerptKey);
+
         const matchType: ExcerptMatchType =
           isContraindicationOrWarning &&
           hasCrossSensitivityCue(item.contextWindow)
@@ -444,6 +484,10 @@ function findDirectionalMatches(
     for (const group of classGroups) {
       const excerpts = extractExcerptsFromText(combinedText, group.terms, 1);
       for (const item of excerpts) {
+        const excerptKey = normalizeExcerptKey(section, item.excerpt);
+        if (seenExcerpts.has(excerptKey)) continue;
+        seenExcerpts.add(excerptKey);
+
         const matchType: ExcerptMatchType =
           isContraindicationOrWarning &&
           hasCrossSensitivityCue(item.contextWindow)
@@ -569,8 +613,9 @@ function findDrugRiskEvidence(
 }
 
 /**
- * Tier 3: Detects additive pharmacodynamic risks where both drugs independently
- * warn about the same risk mechanism even when neither label names the other.
+ * Tier 3: Detects shared pharmacodynamic, pharmacokinetic (CYP450), and
+ * organ-toxicity risks where both drugs independently reference the same
+ * risk or pathway even when neither label names the other.
  */
 function findSharedRiskMatches(
   drugA: SelectedDrug,
@@ -618,6 +663,7 @@ function findSharedRiskMatches(
       matchType: "shared_risk",
       riskId: profile.id,
       riskLabel,
+      riskCategory: profile.category,
       sharedRiskEvidence: {
         drugA: evidenceA,
         drugB: evidenceB,

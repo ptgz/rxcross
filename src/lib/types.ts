@@ -31,7 +31,16 @@ export type SharedRiskId =
   | "serotonin_syndrome"
   | "cns_depression"
   | "hyperkalemia"
-  | "bleeding_risk";
+  | "bleeding_risk"
+  | "cyp3a4_overlap"
+  | "cyp2d6_overlap"
+  | "nephrotoxicity"
+  | "hepatotoxicity";
+
+export type SharedRiskCategory =
+  | "pharmacodynamic"
+  | "pharmacokinetic"
+  | "organ_toxicity";
 
 export type ExcerptMatchType =
   | "direct"
@@ -90,6 +99,7 @@ export interface LabelExcerptMatch {
   matchedClass?: string;
   riskId?: SharedRiskId;
   riskLabel?: string;
+  riskCategory?: SharedRiskCategory;
   sharedRiskEvidence?: {
     drugA: SharedRiskDrugEvidence;
     drugB: SharedRiskDrugEvidence;

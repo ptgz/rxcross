@@ -5,6 +5,7 @@ import { translations, type TranslationDictionary } from "@/lib/i18n";
 import { buildShareUrl } from "@/lib/share-url";
 import type {
   CheckInteractionsResponse,
+  LabelExcerptMatch,
   PairInteractionResult,
   Region,
 } from "@/lib/types";
@@ -32,53 +33,42 @@ function PairStatusBadge({
   t: TranslationDictionary["results"];
 }) {
   if (pair.status === "mention_found") {
-    if (pair.matchType === "both") {
-      return (
-        <div className="flex flex-wrap items-center gap-1.5">
+    const hasDirect = pair.matches.some((m) => m.matchType === "direct");
+    const hasClass = pair.matches.some((m) => m.matchType === "class");
+    const hasSharedRisk = pair.matches.some(
+      (m) => m.matchType === "shared_risk"
+    );
+    const hasCrossSensitivity = pair.matches.some(
+      (m) => m.matchType === "cross_sensitivity"
+    );
+
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        {hasDirect && (
           <span className="inline-flex items-center gap-1.5 rounded-sm border border-crimson-border bg-crimson-soft px-2.5 py-0.5 text-xs font-medium text-crimson">
             <span className="h-1.5 w-1.5 rounded-full bg-crimson" />
             {t.badges.directMention}
           </span>
+        )}
+        {hasClass && (
           <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/70 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
             <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
             {t.badges.classMention}
           </span>
-        </div>
-      );
-    }
-
-    if (pair.matchType === "direct") {
-      return (
-        <span className="inline-flex items-center gap-1.5 rounded-sm border border-crimson-border bg-crimson-soft px-2.5 py-0.5 text-xs font-medium text-crimson">
-          <span className="h-1.5 w-1.5 rounded-full bg-crimson" />
-          {t.badges.directMention}
-        </span>
-      );
-    }
-
-    if (pair.matchType === "class") {
-      return (
-        <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-border bg-amber-highlight/70 px-2.5 py-0.5 text-xs font-medium text-amber-ink">
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-ink" />
-          {t.badges.classMention}
-        </span>
-      );
-    }
-
-    if (pair.matchType === "shared_risk") {
-      return (
-        <span className="inline-flex items-center gap-1.5 rounded-sm border border-orange-300/90 bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-900">
-          <span className="h-1.5 w-1.5 rounded-full bg-orange-600" />
-          {t.badges.sharedRisk}
-        </span>
-      );
-    }
-
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-sm border border-slate-300/90 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
-        <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
-        {t.badges.crossSensitivity}
-      </span>
+        )}
+        {hasSharedRisk && (
+          <span className="inline-flex items-center gap-1.5 rounded-sm border border-orange-300/90 bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-900">
+            <span className="h-1.5 w-1.5 rounded-full bg-orange-600" />
+            {t.badges.sharedRisk}
+          </span>
+        )}
+        {hasCrossSensitivity && (
+          <span className="inline-flex items-center gap-1.5 rounded-sm border border-slate-300/90 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+            <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
+            {t.badges.crossSensitivity}
+          </span>
+        )}
+      </div>
     );
   }
 
@@ -101,6 +91,9 @@ function PairStatusBadge({
 
 export function ResultsDossier({ report }: ResultsDossierProps) {
   const [expandedSections, setExpandedSections] = useState<
+    Record<string, boolean>
+  >({});
+  const [expandedSharedRisks, setExpandedSharedRisks] = useState<
     Record<string, boolean>
   >({});
   const [copiedLink, setCopiedLink] = useState(false);
@@ -151,6 +144,245 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
       ...prev,
       [matchKey]: !prev[matchKey],
     }));
+  }
+
+  function toggleSharedRisks(pairKey: string) {
+    setExpandedSharedRisks((prev) => ({
+      ...prev,
+      [pairKey]: !prev[pairKey],
+    }));
+  }
+
+  function renderMatchItem(
+    pairId: string,
+    match: LabelExcerptMatch,
+    idx: number
+  ) {
+    const matchKey = `${report.checkedAt}-${pairId}-${match.matchType}-${idx}`;
+    const isExpanded = Boolean(expandedSections[matchKey]);
+
+    if (match.matchType === "shared_risk" && match.sharedRiskEvidence) {
+      const evidenceList = [
+        {
+          side: "A",
+          item: match.sharedRiskEvidence.drugA,
+        },
+        {
+          side: "B",
+          item: match.sharedRiskEvidence.drugB,
+        },
+      ];
+
+      return (
+        <div
+          key={matchKey}
+          className={idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}
+        >
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-xs border border-orange-300/90 bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium text-orange-900">
+              {t.badges.sharedRiskTag}
+            </span>
+            {match.riskCategory && (
+              <span className="rounded-xs border border-border bg-paper px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                {t.sharedRiskCategories[match.riskCategory]}
+              </span>
+            )}
+            <span className="font-semibold text-ink">{match.riskLabel}</span>
+          </div>
+
+          <p className="mb-3 max-w-[68ch] text-xs leading-relaxed text-orange-950/80">
+            {t.sharedRiskNote}
+          </p>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            {evidenceList.map(({ side, item }) => {
+              const sideKey = `${matchKey}-${side}`;
+              const sideExpanded = Boolean(expandedSections[sideKey]);
+
+              return (
+                <div
+                  key={sideKey}
+                  className="rounded-sm border border-orange-200/90 bg-paper/50 p-3.5"
+                >
+                  <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="font-semibold text-accent">
+                      {item.drugName}
+                    </span>
+                    <span className="rounded-xs border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                      {t.sections[item.section] ?? item.sectionLabel}
+                    </span>
+                  </div>
+
+                  {sideExpanded ? (
+                    <div className="max-h-64 overflow-y-auto rounded-sm border border-border bg-surface px-3 py-2.5">
+                      <p className="font-serif text-[14.5px] leading-[1.65] text-ink/90">
+                        <HighlightedExcerpt
+                          text={item.fullSectionText}
+                          terms={item.matchedTerms}
+                        />
+                      </p>
+                    </div>
+                  ) : (
+                    <blockquote className="border-l-2 border-orange-300 pl-3 font-serif text-[14.5px] leading-[1.65] text-ink/90">
+                      <HighlightedExcerpt
+                        text={item.excerpt}
+                        terms={item.matchedTerms}
+                      />
+                    </blockquote>
+                  )}
+
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                    <button
+                      type="button"
+                      aria-expanded={sideExpanded}
+                      onClick={() => toggleSection(sideKey)}
+                      className="font-medium text-accent underline decoration-accent/35 underline-offset-2 transition-colors hover:decoration-accent"
+                    >
+                      {sideExpanded ? t.collapseSection : t.showFullSection}
+                    </button>
+
+                    {sideExpanded && item.dailyMedUrl && (
+                      <a
+                        href={item.dailyMedUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
+                      >
+                        {t.viewOfficialLabel}
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={matchKey}
+        className={idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}
+      >
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`rounded-xs px-1.5 py-0.5 text-[11px] font-medium ${
+                match.matchType === "direct"
+                  ? "bg-crimson-soft text-crimson"
+                  : match.matchType === "class"
+                    ? "bg-amber-highlight/80 text-amber-ink"
+                    : "border border-slate-300/80 bg-slate-100 text-slate-700"
+              }`}
+            >
+              {match.matchType === "direct"
+                ? t.badges.directTag
+                : match.matchType === "class"
+                  ? t.badges.classTag
+                  : t.badges.crossSensitivityTag}
+            </span>
+
+            <span className="rounded-xs border border-border bg-paper px-1.5 py-0.5 text-[11px] font-medium text-muted">
+              {t.sections[match.section] ?? match.sectionLabel}
+            </span>
+          </div>
+
+          {!match.matchedClass ? (
+            <span className="font-medium text-ink">
+              {t.directMatchIn}{" "}
+              <span className="text-accent">{match.sourceDrugName}</span>{" "}
+              {t.directMatchLabelMentioning}{" "}
+              <span
+                className={
+                  match.matchType === "cross_sensitivity"
+                    ? "text-slate-700"
+                    : "text-amber-ink"
+                }
+              >
+                {match.targetDrugName}
+              </span>
+            </span>
+          ) : (
+            <span className="font-medium text-ink">
+              <span className="text-accent">{match.sourceDrugName}</span>{" "}
+              {t.classMatchLabelMentions}{" "}
+              <span
+                className={
+                  match.matchType === "cross_sensitivity"
+                    ? "text-slate-700"
+                    : "text-amber-ink"
+                }
+              >
+                {match.primaryMatchedTerm}
+              </span>{" "}
+              <span className="font-normal text-muted">
+                {t.classMatchClassOf(
+                  match.targetDrugName,
+                  match.matchedClass &&
+                    match.matchedClass.toLowerCase() !==
+                      match.primaryMatchedTerm.toLowerCase()
+                    ? match.matchedClass
+                    : undefined
+                )}
+              </span>
+            </span>
+          )}
+        </div>
+
+        {match.matchType === "cross_sensitivity" && (
+          <p className="mb-2.5 max-w-[68ch] text-xs leading-relaxed text-slate-600">
+            {t.crossSensitivityNote}
+          </p>
+        )}
+
+        {isExpanded ? (
+          <div className="max-h-72 overflow-y-auto rounded-sm border border-border bg-paper/60 px-4 py-3">
+            <p className="max-w-[68ch] font-serif text-[15px] leading-[1.68] text-ink/90">
+              <HighlightedExcerpt
+                text={match.fullSectionText}
+                terms={match.matchedTerms}
+              />
+            </p>
+          </div>
+        ) : (
+          <blockquote
+            className={`max-w-[68ch] border-l-2 pl-4 font-serif text-[15.5px] leading-[1.68] text-ink/90 ${
+              match.matchType === "cross_sensitivity"
+                ? "border-slate-300"
+                : "border-amber-border"
+            }`}
+          >
+            <HighlightedExcerpt
+              text={match.excerpt}
+              terms={match.matchedTerms}
+            />
+          </blockquote>
+        )}
+
+        <div className="mt-2.5 flex flex-wrap items-center gap-4 text-xs">
+          <button
+            type="button"
+            aria-expanded={isExpanded}
+            onClick={() => toggleSection(matchKey)}
+            className="font-medium text-accent underline decoration-accent/35 underline-offset-2 transition-colors hover:decoration-accent"
+          >
+            {isExpanded ? t.collapseSection : t.showFullSection}
+          </button>
+
+          {isExpanded && match.sourceDailyMedUrl && (
+            <a
+              href={match.sourceDailyMedUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
+            >
+              {t.viewOfficialLabel}
+            </a>
+          )}
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -370,247 +602,82 @@ export function ResultsDossier({ report }: ResultsDossierProps) {
 
               <div className="px-5 py-4">
                 {pair.matches.length > 0 ? (
-                  <div className="divide-y divide-border/80">
-                    {pair.matches.map((match, idx) => {
-                      const matchKey = `${report.checkedAt}-${pair.pairId}-${match.matchType}-${idx}`;
-                      const isExpanded = Boolean(expandedSections[matchKey]);
+                  (() => {
+                    const hasPrimaryDirectOrClass = pair.matches.some(
+                      (m) => m.matchType === "direct" || m.matchType === "class"
+                    );
+                    const primaryMatches = hasPrimaryDirectOrClass
+                      ? pair.matches.filter(
+                          (m) => m.matchType !== "shared_risk"
+                        )
+                      : pair.matches;
+                    const collapsedSharedRisks = hasPrimaryDirectOrClass
+                      ? pair.matches.filter(
+                          (m) => m.matchType === "shared_risk"
+                        )
+                      : [];
+                    const sharedRiskToggleKey = `${report.checkedAt}-${pair.pairId}-shared-risks`;
+                    const areSharedRisksOpen = Boolean(
+                      expandedSharedRisks[sharedRiskToggleKey]
+                    );
 
-                      if (
-                        match.matchType === "shared_risk" &&
-                        match.sharedRiskEvidence
-                      ) {
-                        const evidenceList = [
-                          {
-                            side: "A",
-                            item: match.sharedRiskEvidence.drugA,
-                          },
-                          {
-                            side: "B",
-                            item: match.sharedRiskEvidence.drugB,
-                          },
-                        ];
-
-                        return (
-                          <div
-                            key={matchKey}
-                            className={idx === 0 ? "pb-4" : "py-4 last:pb-0"}
-                          >
-                            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-                              <span className="rounded-xs border border-orange-300/90 bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium text-orange-900">
-                                {t.badges.sharedRiskTag}
-                              </span>
-                              <span className="font-semibold text-ink">
-                                {match.riskLabel}
-                              </span>
-                            </div>
-
-                            <p className="mb-3 max-w-[68ch] text-xs leading-relaxed text-orange-950/80">
-                              {t.sharedRiskNote}
-                            </p>
-
-                            <div className="grid gap-3 md:grid-cols-2">
-                              {evidenceList.map(({ side, item }) => {
-                                const sideKey = `${matchKey}-${side}`;
-                                const sideExpanded = Boolean(
-                                  expandedSections[sideKey]
-                                );
-
-                                return (
-                                  <div
-                                    key={sideKey}
-                                    className="rounded-sm border border-orange-200/90 bg-paper/50 p-3.5"
-                                  >
-                                    <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
-                                      <span className="font-semibold text-accent">
-                                        {item.drugName}
-                                      </span>
-                                      <span className="rounded-xs border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted">
-                                        {t.sections[item.section] ??
-                                          item.sectionLabel}
-                                      </span>
-                                    </div>
-
-                                    {sideExpanded ? (
-                                      <div className="max-h-64 overflow-y-auto rounded-sm border border-border bg-surface px-3 py-2.5">
-                                        <p className="font-serif text-[14.5px] leading-[1.65] text-ink/90">
-                                          <HighlightedExcerpt
-                                            text={item.fullSectionText}
-                                            terms={item.matchedTerms}
-                                          />
-                                        </p>
-                                      </div>
-                                    ) : (
-                                      <blockquote className="border-l-2 border-orange-300 pl-3 font-serif text-[14.5px] leading-[1.65] text-ink/90">
-                                        <HighlightedExcerpt
-                                          text={item.excerpt}
-                                          terms={item.matchedTerms}
-                                        />
-                                      </blockquote>
-                                    )}
-
-                                    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
-                                      <button
-                                        type="button"
-                                        aria-expanded={sideExpanded}
-                                        onClick={() => toggleSection(sideKey)}
-                                        className="font-medium text-accent underline decoration-accent/35 underline-offset-2 transition-colors hover:decoration-accent"
-                                      >
-                                        {sideExpanded
-                                          ? t.collapseSection
-                                          : t.showFullSection}
-                                      </button>
-
-                                      {sideExpanded && item.dailyMedUrl && (
-                                        <a
-                                          href={item.dailyMedUrl}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
-                                        >
-                                          {t.viewOfficialLabel}
-                                        </a>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <div
-                          key={matchKey}
-                          className={idx === 0 ? "pb-4" : "py-4 last:pb-0"}
-                        >
-                          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`rounded-xs px-1.5 py-0.5 text-[11px] font-medium ${
-                                  match.matchType === "direct"
-                                    ? "bg-crimson-soft text-crimson"
-                                    : match.matchType === "class"
-                                      ? "bg-amber-highlight/80 text-amber-ink"
-                                      : "border border-slate-300/80 bg-slate-100 text-slate-700"
-                                }`}
-                              >
-                                {match.matchType === "direct"
-                                  ? t.badges.directTag
-                                  : match.matchType === "class"
-                                    ? t.badges.classTag
-                                    : t.badges.crossSensitivityTag}
-                              </span>
-
-                              <span className="rounded-xs border border-border bg-paper px-1.5 py-0.5 text-[11px] font-medium text-muted">
-                                {t.sections[match.section] ??
-                                  match.sectionLabel}
-                              </span>
-                            </div>
-
-                            {!match.matchedClass ? (
-                              <span className="font-medium text-ink">
-                                {t.directMatchIn}{" "}
-                                <span className="text-accent">
-                                  {match.sourceDrugName}
-                                </span>{" "}
-                                {t.directMatchLabelMentioning}{" "}
-                                <span
-                                  className={
-                                    match.matchType === "cross_sensitivity"
-                                      ? "text-slate-700"
-                                      : "text-amber-ink"
-                                  }
-                                >
-                                  {match.targetDrugName}
-                                </span>
-                              </span>
-                            ) : (
-                              <span className="font-medium text-ink">
-                                <span className="text-accent">
-                                  {match.sourceDrugName}
-                                </span>{" "}
-                                {t.classMatchLabelMentions}{" "}
-                                <span
-                                  className={
-                                    match.matchType === "cross_sensitivity"
-                                      ? "text-slate-700"
-                                      : "text-amber-ink"
-                                  }
-                                >
-                                  {match.primaryMatchedTerm}
-                                </span>{" "}
-                                <span className="font-normal text-muted">
-                                  {t.classMatchClassOf(
-                                    match.targetDrugName,
-                                    match.matchedClass &&
-                                      match.matchedClass.toLowerCase() !==
-                                        match.primaryMatchedTerm.toLowerCase()
-                                      ? match.matchedClass
-                                      : undefined
-                                  )}
-                                </span>
-                              </span>
-                            )}
-                          </div>
-
-                          {match.matchType === "cross_sensitivity" && (
-                            <p className="mb-2.5 max-w-[68ch] text-xs leading-relaxed text-slate-600">
-                              {t.crossSensitivityNote}
-                            </p>
+                    return (
+                      <div>
+                        <div className="divide-y divide-border/80">
+                          {primaryMatches.map((match, idx) =>
+                            renderMatchItem(pair.pairId, match, idx)
                           )}
+                        </div>
 
-                          {isExpanded ? (
-                            <div className="max-h-72 overflow-y-auto rounded-sm border border-border bg-paper/60 px-4 py-3">
-                              <p className="max-w-[68ch] font-serif text-[15px] leading-[1.68] text-ink/90">
-                                <HighlightedExcerpt
-                                  text={match.fullSectionText}
-                                  terms={match.matchedTerms}
-                                />
-                              </p>
-                            </div>
-                          ) : (
-                            <blockquote
-                              className={`max-w-[68ch] border-l-2 pl-4 font-serif text-[15.5px] leading-[1.68] text-ink/90 ${
-                                match.matchType === "cross_sensitivity"
-                                  ? "border-slate-300"
-                                  : "border-amber-border"
-                              }`}
-                            >
-                              <HighlightedExcerpt
-                                text={match.excerpt}
-                                terms={match.matchedTerms}
-                              />
-                            </blockquote>
-                          )}
-
-                          <div className="mt-2.5 flex flex-wrap items-center gap-4 text-xs">
+                        {collapsedSharedRisks.length > 0 && (
+                          <div className="mt-4 border-t border-border/80 pt-3">
                             <button
                               type="button"
-                              aria-expanded={isExpanded}
-                              onClick={() => toggleSection(matchKey)}
-                              className="font-medium text-accent underline decoration-accent/35 underline-offset-2 transition-colors hover:decoration-accent"
+                              aria-expanded={areSharedRisksOpen}
+                              onClick={() =>
+                                toggleSharedRisks(sharedRiskToggleKey)
+                              }
+                              className="inline-flex items-center gap-2 rounded-sm border border-orange-200/90 bg-orange-50/60 px-2.5 py-1 text-xs font-medium text-orange-900 transition-colors hover:border-orange-300 hover:bg-orange-50"
                             >
-                              {isExpanded
-                                ? t.collapseSection
-                                : t.showFullSection}
+                              <svg
+                                aria-hidden="true"
+                                viewBox="0 0 16 16"
+                                fill="none"
+                                className={`h-3.5 w-3.5 transition-transform ${
+                                  areSharedRisksOpen ? "rotate-90" : ""
+                                }`}
+                              >
+                                <path
+                                  d="M6 4l4 4-4 4"
+                                  stroke="currentColor"
+                                  strokeWidth="1.5"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                              </svg>
+                              <span>
+                                {t.additionalSharedRisks(
+                                  collapsedSharedRisks.length
+                                )}
+                              </span>
                             </button>
 
-                            {isExpanded && match.sourceDailyMedUrl && (
-                              <a
-                                href={match.sourceDailyMedUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-muted underline decoration-border-strong underline-offset-2 transition-colors hover:text-ink"
-                              >
-                                {t.viewOfficialLabel}
-                              </a>
+                            {areSharedRisksOpen && (
+                              <div className="mt-4 divide-y divide-border/80">
+                                {collapsedSharedRisks.map((match, idx) =>
+                                  renderMatchItem(
+                                    `${pair.pairId}-shared`,
+                                    match,
+                                    idx
+                                  )
+                                )}
+                              </div>
                             )}
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        )}
+                      </div>
+                    );
+                  })()
                 ) : pair.status === "incomplete_data" ? (
                   <p className="max-w-[68ch] text-sm leading-relaxed text-muted">
                     {t.incompletePairBefore}{" "}

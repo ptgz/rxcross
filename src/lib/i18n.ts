@@ -1,4 +1,4 @@
-import type { LabelSectionKey, Region } from "./types";
+import type { LabelSectionKey, Region, SharedRiskCategory } from "./types";
 
 export interface TranslationDictionary {
   lang: "en" | "pt-BR";
@@ -73,7 +73,9 @@ export interface TranslationDictionary {
       sharedRiskTag: string;
       crossSensitivityTag: string;
     };
+    sharedRiskCategories: Record<SharedRiskCategory, string>;
     sharedRiskNote: string;
+    additionalSharedRisks: (count: number) => string;
     crossSensitivityNote: string;
     directMatchIn: string;
     directMatchLabelMentioning: string;
@@ -198,8 +200,17 @@ export const translations: Record<Region, TranslationDictionary> = {
         sharedRiskTag: "Shared additive risk",
         crossSensitivityTag: "Cross-sensitivity / history",
       },
+      sharedRiskCategories: {
+        pharmacodynamic: "Pharmacodynamic",
+        pharmacokinetic: "Pharmacokinetic",
+        organ_toxicity: "Organ toxicity",
+      },
       sharedRiskNote:
-        "Both labels independently warn about this same risk mechanism — neither explicitly names the other drug.",
+        "Both labels independently reference this risk or metabolic pathway. Review the excerpts below for clinical context.",
+      additionalSharedRisks: (count) =>
+        count === 1
+          ? "Additional shared risk (1)"
+          : `Additional shared risks (${count})`,
       crossSensitivityNote:
         "Mentioned in contraindications/warnings as a possible allergy or prior reaction — not necessarily a co-administration interaction.",
       directMatchIn: "In",
@@ -342,8 +353,17 @@ export const translations: Record<Region, TranslationDictionary> = {
         sharedRiskTag: "Risco aditivo compartilhado",
         crossSensitivityTag: "Sensibilidade cruzada / histórico",
       },
+      sharedRiskCategories: {
+        pharmacodynamic: "Farmacodinâmico",
+        pharmacokinetic: "Farmacocinético",
+        organ_toxicity: "Toxicidade orgânica",
+      },
       sharedRiskNote:
-        "Ambas as bulas alertam independentemente para este mesmo risco — nenhuma cita diretamente o outro medicamento.",
+        "Ambas as bulas mencionam independentemente este risco ou via metabólica. Revise os trechos abaixo para contexto clínico.",
+      additionalSharedRisks: (count) =>
+        count === 1
+          ? "Risco compartilhado adicional (1)"
+          : `Riscos compartilhados adicionais (${count})`,
       crossSensitivityNote:
         "Mencionado em contraindicações/advertências como possível alergia ou reação prévia — não necessariamente uma interação de uso simultâneo.",
       directMatchIn: "Na bula de",

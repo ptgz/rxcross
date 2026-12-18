@@ -213,19 +213,21 @@ describe("POST /api/check execution paths", () => {
     );
     const data = (await response.json()) as {
       region: string;
-      drugs: Array<{ name: string; found: boolean }>;
-      pairs: Array<{ hasEvidence: boolean; findings: unknown[] }>;
-      summary: { drugsFound: number; pairsWithFindings: number };
+      drugs: Array<{ name: string; foundInOpenFda: boolean }>;
+      pairs: Array<{ status: string; matches: unknown[] }>;
+      summary: { totalDrugs: number; drugsNotFound: number; pairsWithMentions: number };
     };
 
     expect(response.status).toBe(200);
     expect(data.region).toBe("us");
     expect(data.drugs).toHaveLength(2);
-    expect(data.summary.drugsFound).toBe(2);
+    expect(data.drugs.every((d) => d.foundInOpenFda)).toBe(true);
+    expect(data.summary.totalDrugs).toBe(2);
+    expect(data.summary.drugsNotFound).toBe(0);
     expect(data.pairs).toHaveLength(1);
-    expect(data.pairs[0]?.hasEvidence).toBe(true);
-    expect(data.pairs[0]?.findings.length).toBeGreaterThan(0);
-    expect(data.summary.pairsWithFindings).toBe(1);
+    expect(data.pairs[0]?.status).toBe("mention_found");
+    expect(data.pairs[0]?.matches.length).toBeGreaterThan(0);
+    expect(data.summary.pairsWithMentions).toBe(1);
   });
 
   it("returns 503 MISSING_API_KEY when PRESCRI_API_KEY is missing in BR mode", async () => {

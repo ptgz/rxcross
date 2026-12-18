@@ -6,7 +6,7 @@
 
 # FDA & ANVISA Drug Label Interaction Checker
 
-A clinical web MVP for cross-checking drug interactions directly against official **U.S. FDA drug labels** and **Brazilian ANVISA bulas**, built with **Next.js (App Router)**, **TypeScript**, and **Tailwind CSS** — zero database required and ready for one-click deployment on **Vercel**.
+A bilingual web application for cross-checking drug interactions directly against official **U.S. FDA drug labels** and **Brazilian ANVISA bulas**, built with **Next.js (App Router)**, **TypeScript**, and **Tailwind CSS** — zero database required and ready for one-click deployment on **Vercel**.
 
 ---
 
@@ -38,7 +38,7 @@ Skip the empty search box and open a pre-populated cross-reference dossier direc
 
 ## Why RxNorm + openFDA (Instead of the Legacy RxNav Interaction API)?
 
-The National Library of Medicine **discontinued the RxNav Drug Interaction API in January 2024**. Rather than relying on deprecated endpoints, proprietary commercial databases, or a custom database for this MVP, **RxCross** combines two active, authoritative public APIs:
+The National Library of Medicine **discontinued the RxNav Drug Interaction API in January 2024**. Rather than relying on deprecated endpoints, proprietary commercial databases, or maintaining a custom database, **RxCross** combines two active, authoritative public APIs:
 
 1. **RxNorm API (`/REST/drugs.json`, `/REST/approximateTerm.json`, and `/REST/rxcui/{id}/properties.json`)** — used strictly for drug name normalization and `RxCUI` resolution. Suggestions are filtered to pure active ingredients (`IN`) and multi-ingredient combinations (`MIN`), discarding dosage-form and packaged product types (`DFG`, `SCD`, `SBD`, `SCDG`, `SCDF`, `GPCK`, `BPCK`) for clean autocomplete and accurate openFDA matching.
 2. **openFDA Drug Label API (`/drug/label.json`)** — queried in parallel (`Promise.all`) for every selected medication. In addition to the structured labeling sections (`drug_interactions`, `contraindications`, `warnings`, `boxed_warning`, `adverse_reactions`), the backend extracts each drug's **Established Pharmacologic Class** (`openfda.pharm_class_epc`) to power multi-tier interaction detection.

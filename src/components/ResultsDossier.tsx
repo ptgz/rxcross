@@ -31,6 +31,46 @@ function formatEffectiveDate(raw?: string): string | null {
   return raw;
 }
 
+function sanitizeFilenamePart(value: string): string {
+  return value
+    .replace(/[/\\?%*:|"<>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function buildPdfExportTitle(
+  drugs: CheckInteractionsResponse["drugs"]
+): string {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const dd = String(now.getDate()).padStart(2, "0");
+  const dateStr = `${yyyy}-${mm}-${dd}`;
+
+  const cleanNames = drugs
+    .map((drug) => sanitizeFilenamePart(drug.name))
+    .filter(Boolean);
+
+  if (cleanNames.length === 0) {
+    return `RxCross — ${dateStr}`;
+  }
+
+  const maxDrugsLength = 80;
+  let drugsLabel = cleanNames.join(" + ");
+  if (drugsLabel.length > maxDrugsLength) {
+    drugsLabel = drugsLabel
+      .slice(0, maxDrugsLength)
+      .replace(/[\s+]+$/, "")
+      .trim();
+    if (!drugsLabel) {
+      drugsLabel = cleanNames[0].slice(0, maxDrugsLength).trim();
+    }
+    drugsLabel = `${drugsLabel}…`;
+  }
+
+  return sanitizeFilenamePart(`RxCross — ${drugsLabel} — ${dateStr}`);
+}
+
 function PairStatusBadge({
   pair,
   t,
@@ -120,6 +160,7 @@ export function ResultsDossier({
   const [activeFilter, setActiveFilter] = useState<TierFilter>("all");
   const [copiedLink, setCopiedLink] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const printRestoreCleanupRef = useRef<(() => void) | null>(null);
 
   const region: Region = report.region === "br" ? "br" : "us";
   const isBr = region === "br";
@@ -194,8 +235,48 @@ export function ResultsDossier({
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current);
       }
+      if (printRestoreCleanupRef.current) {
+        printRestoreCleanupRef.current();
+      }
     };
   }, []);
+
+  function handleExportPdf() {
+    if (printRestoreCleanupRef.current) {
+      printRestoreCleanupRef.current();
+    }
+
+    const previousTitle = document.title;
+    const exportTitle = buildPdfExportTitle(report.drugs);
+    document.title = exportTitle;
+
+    let restored = false;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const restoreTitle = () => {
+      if (restored) return;
+      restored = true;
+      window.removeEventListener("afterprint", restoreTitle);
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      document.title = previousTitle;
+      if (printRestoreCleanupRef.current === restoreTitle) {
+        printRestoreCleanupRef.current = null;
+      }
+    };
+
+    window.addEventListener("afterprint", restoreTitle, { once: true });
+    fallbackTimer = setTimeout(restoreTitle, 60_000);
+    printRestoreCleanupRef.current = restoreTitle;
+
+    try {
+      window.print();
+    } catch {
+      restoreTitle();
+    }
+  }
 
   async function handleCopyLink() {
     const shareUrl = buildShareUrl(region, report.drugs, window.location.href);
@@ -532,74 +613,76 @@ export function ResultsDossier({
       <div>
         <div className="flex flex-col gap-6 border-b border-border pb-6 lg:flex-row lg:items-end lg:justify-between print:flex-row print:items-end print:justify-between print:pb-3">
         <div className="min-w-0 max-w-xl">
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-serif text-2xl font-medium tracking-tight text-ink">
               {t.dossierTitle}
             </h2>
-            <button
-              type="button"
-              onClick={() => void handleCopyLink()}
-              aria-live="polite"
-              className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors print:hidden ${
-                copiedLink
-                  ? "border-accent/40 bg-accent-soft text-accent"
-                  : "border-border bg-paper text-muted hover:border-border-strong hover:text-ink"
-              }`}
-            >
-              {copiedLink ? (
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  className="h-3.5 w-3.5"
-                >
-                  <path
-                    d="M3.5 8.5 6.5 11.5 12.5 4.5"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              ) : (
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  className="h-3.5 w-3.5"
-                >
-                  <path
-                    d="M6.75 9.25 9.25 6.75M5.5 10.5l-1.25 1.25a2.121 2.121 0 1 1-3-3L2.5 7.5m8-2 1.25-1.25a2.121 2.121 0 1 1 3 3L13.5 8.5"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              )}
-              <span>{copiedLink ? t.linkCopied : t.copyLink}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-paper px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:border-border-strong hover:text-ink print:hidden"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 16 16"
-                fill="none"
-                className="h-3.5 w-3.5"
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyLink()}
+                aria-live="polite"
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors print:hidden ${
+                  copiedLink
+                    ? "border-accent/40 bg-accent-soft text-accent"
+                    : "border-border bg-paper text-muted hover:border-border-strong hover:text-ink"
+                }`}
               >
-                <path
-                  d="M4.5 5.5V2.75h7V5.5M4.5 11.5H3a1.25 1.25 0 0 1-1.25-1.25v-3.5A1.25 1.25 0 0 1 3 5.5h10a1.25 1.25 0 0 1 1.25 1.25v3.5A1.25 1.25 0 0 1 13 11.5h-1.5M4.5 9.25h7v4h-7v-4Z"
-                  stroke="currentColor"
-                  strokeWidth="1.35"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              <span>{t.exportPdf}</span>
-            </button>
+                {copiedLink ? (
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    className="h-3.5 w-3.5"
+                  >
+                    <path
+                      d="M3.5 8.5 6.5 11.5 12.5 4.5"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                ) : (
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    className="h-3.5 w-3.5"
+                  >
+                    <path
+                      d="M6.75 9.25 9.25 6.75M5.5 10.5l-1.25 1.25a2.121 2.121 0 1 1-3-3L2.5 7.5m8-2 1.25-1.25a2.121 2.121 0 1 1 3 3L13.5 8.5"
+                      stroke="currentColor"
+                      strokeWidth="1.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
+                <span>{copiedLink ? t.linkCopied : t.copyLink}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPdf}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm border border-border bg-paper px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:border-border-strong hover:text-ink print:hidden"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  className="h-3.5 w-3.5"
+                >
+                  <path
+                    d="M4.5 5.5V2.75h7V5.5M4.5 11.5H3a1.25 1.25 0 0 1-1.25-1.25v-3.5A1.25 1.25 0 0 1 3 5.5h10a1.25 1.25 0 0 1 1.25 1.25v3.5A1.25 1.25 0 0 1 13 11.5h-1.5M4.5 9.25h7v4h-7v-4Z"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <span>{t.exportPdf}</span>
+              </button>
+            </div>
           </div>
           <p className="mt-1 text-sm text-muted">
             {t.dossierDescriptionBefore}{" "}

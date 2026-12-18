@@ -25,7 +25,7 @@ Skip the empty search box and open a pre-populated cross-reference dossier direc
 - **Framework:** Next.js 16 (App Router, Route Handlers, native `fetch` caching with 7-day `revalidate: 604800`)
 - **Language:** TypeScript
 - **Styling:** Tailwind CSS v4 with editorial clinical typography (**Newsreader** + **IBM Plex Sans**)
-- **Testing:** `Vitest` (unit tests for matching, deduplication, shared risks, cross-sensitivity guards, and cross-region drug alias heuristics)
+- **Testing:** `Vitest` + `happy-dom` + `@testing-library/react` (unit tests for matching, deduplication, shared risks, cross-sensitivity guards, cross-region drug alias heuristics, API routes, and React component interaction flows)
 - **UX Highlights:** Bilingual UI (`EN` / `PT-BR`), geo/`Accept-Language` auto-region detection (`x-vercel-ip-country` & browser language fallback), multi-drug `+,` quick entry (paste or type comma/plus-separated drugs to resolve in batch), shareable URLs (`?region=...&drugs=...`), one-click US ↔ BR region fallback, match-tier filter pills, therapeutic duplication alerts, print/PDF clinical dossier export, and generated Open Graph preview (`opengraph-image.tsx`)
 - **Data Sources:**
   - **US (`US (FDA)`):**
@@ -94,6 +94,10 @@ src/
 │   ├── page.tsx                   # Main checker workspace
 │   └── twitter-image.tsx          # Dynamic Twitter/X summary card image
 ├── components/
+│   ├── __tests__/
+│   │   ├── DrugSearchInput.test.tsx     # Component tests for autocomplete abort/cache & multi-drug errors
+│   │   ├── InteractionChecker.test.tsx  # Component tests for check abort, 429 contract & URL hydration
+│   │   └── ResultsDossier.test.tsx      # Component tests for match-tier filter pills
 │   ├── DisclaimerBar.tsx          # Dynamic US/BR educational disclaimer footer
 │   ├── DrugSearchInput.tsx        # Keyboard-accessible RxNorm / ANVISA autocomplete
 │   ├── HighlightedExcerpt.tsx     # Accent-insensitive term highlighting inside label excerpts

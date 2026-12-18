@@ -2,7 +2,8 @@
   <img src="./public/logo-horizontal.svg" alt="RxCross" width="736" />
 </p>
 
-[![CI](https://github.com/ptgz/rxcross/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ptgz/rxcross/actions/workflows/ci.yml)
+[![CI](https://github.com/ptgz/rxcross/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ptgz/rxcross/actions/workflows/ci.yml) 
+[![Contract Monitor](https://github.com/ptgz/rxcross/actions/workflows/contract-monitor.yml/badge.svg)](https://github.com/ptgz/rxcross/actions/workflows/contract-monitor.yml)
 
 # FDA & ANVISA Drug Label Interaction Checker
 

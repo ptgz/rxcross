@@ -282,4 +282,40 @@ describe("POST /api/check execution paths", () => {
     expect(data.error).toMatch(/unable to complete/i);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
+
+  it("returns 502 UPSTREAM_ERROR when all drug label lookups fail with UPSTREAM_ERROR", async () => {
+    vi.spyOn(openfda, "fetchOpenFdaLabel").mockImplementation(async (drug) => ({
+      queryName: drug.name,
+      rxcui: drug.rxcui,
+      found: false,
+      errorCode: "UPSTREAM_ERROR",
+      errorMessage: "openFDA returned 503",
+      genericNames: [],
+      brandNames: [],
+      pharmClasses: [],
+      setId: null,
+      dailyMedUrl: null,
+      hasBoxedWarning: false,
+      boxedWarningText: null,
+      sections: {
+        drug_interactions: [],
+        warnings: [],
+        contraindications: [],
+        boxed_warning: [],
+      },
+    }));
+
+    const response = await POST(
+      createJsonRequest({
+        region: "us",
+        drugs: [{ name: "Warfarin" }, { name: "Ibuprofen" }],
+      })
+    );
+    const data = (await response.json()) as { code?: string; error?: string };
+
+    expect(response.status).toBe(502);
+    expect(data.code).toBe("UPSTREAM_ERROR");
+    expect(typeof data.error).toBe("string");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
 });

@@ -226,6 +226,20 @@ export async function POST(request: NextRequest) {
         ? await Promise.all(drugs.map((drug) => fetchPrescriBula(drug)))
         : await Promise.all(drugs.map((drug) => fetchOpenFdaLabel(drug)));
 
+    if (
+      labels.length > 0 &&
+      labels.every((l) => l.errorCode === "UPSTREAM_ERROR")
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Upstream drug database failed to respond. Please try again shortly.",
+          code: "UPSTREAM_ERROR",
+        },
+        { status: 502, headers: NO_STORE_HEADERS }
+      );
+    }
+
     const report = buildInteractionReport(drugs, labels, region);
 
     const statusCode =

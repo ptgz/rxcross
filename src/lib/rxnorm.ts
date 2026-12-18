@@ -82,6 +82,11 @@ const SALT_SUFFIXES = [
   "meglumine",
   "olamine",
   "pamoate",
+  "oxalate",
+  "bisulfate",
+  "bitartrate",
+  "hydrobromide",
+  "magnesium",
 ];
 
 /**
@@ -166,14 +171,16 @@ async function resolveRxcuiProperties(
 }
 
 /**
- * Searches RxNorm using `/REST/drugs.json` and `/REST/approximateTerm.json`,
- * strictly filtering results to active ingredients (`IN`) and multi-ingredient
- * combinations (`MIN`), discarding dosage-form groups (`DFG`, `SCD`, `SBD`, `GPCK`, `BPCK`, etc.).
+ * Searches RxNorm and also reports whether either upstream endpoint failed
+ * so HTTP routes can avoid long-TTL edge caching on partial/empty responses.
  */
-export async function searchRxNormDrugs(query: string): Promise<DrugSuggestion[]> {
+export async function searchRxNormDrugsWithMeta(query: string): Promise<{
+  suggestions: DrugSuggestion[];
+  partialFailure: boolean;
+}> {
   const normalizedQuery = query.trim().toLowerCase();
   if (normalizedQuery.length < 2) {
-    return [];
+    return { suggestions: [], partialFailure: false };
   }
 
   const drugsUrl = `${RXNORM_BASE_URL}/drugs.json?name=${encodeURIComponent(normalizedQuery)}`;
@@ -190,6 +197,9 @@ export async function searchRxNormDrugs(query: string): Promise<DrugSuggestion[]
   if (drugsOutcome.status === "rejected" && approxOutcome.status === "rejected") {
     throw drugsOutcome.reason;
   }
+
+  const partialFailure =
+    drugsOutcome.status === "rejected" || approxOutcome.status === "rejected";
 
   const drugsData =
     drugsOutcome.status === "fulfilled" ? drugsOutcome.value : null;
@@ -276,5 +286,18 @@ export async function searchRxNormDrugs(query: string): Promise<DrugSuggestion[]
     return a.normalizedName.localeCompare(b.normalizedName);
   });
 
-  return collected.slice(0, 8);
+  return {
+    suggestions: collected.slice(0, 8),
+    partialFailure,
+  };
+}
+
+/**
+ * Searches RxNorm using `/REST/drugs.json` and `/REST/approximateTerm.json`,
+ * strictly filtering results to active ingredients (`IN`) and multi-ingredient
+ * combinations (`MIN`), discarding dosage-form groups (`DFG`, `SCD`, `SBD`, `GPCK`, `BPCK`, etc.).
+ */
+export async function searchRxNormDrugs(query: string): Promise<DrugSuggestion[]> {
+  const { suggestions } = await searchRxNormDrugsWithMeta(query);
+  return suggestions;
 }

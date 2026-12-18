@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { searchRxNormDrugs } from "@/lib/rxnorm";
+import {
+  searchRxNormDrugs,
+  searchRxNormDrugsWithMeta,
+  stripSaltSuffix,
+} from "@/lib/rxnorm";
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -241,5 +245,43 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
 
     const results = await searchRxNormDrugs("warfarin");
     expect(results.map((r) => r.normalizedName)).toEqual(["warfarin"]);
+  });
+
+  it("reports partialFailure when only one RxNorm endpoint rejects", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/drugs.json")) {
+        return Promise.resolve(
+          jsonResponse({
+            drugGroup: {
+              conceptGroup: [
+                {
+                  tty: "IN",
+                  conceptProperties: [
+                    { rxcui: "11289", name: "warfarin", tty: "IN" },
+                  ],
+                },
+              ],
+            },
+          })
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 503 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const meta = await searchRxNormDrugsWithMeta("warfarin");
+    expect(meta.partialFailure).toBe(true);
+    expect(meta.suggestions.map((r) => r.normalizedName)).toEqual(["warfarin"]);
+  });
+
+  it("strips newly added common FDA salts (oxalate, bisulfate, bitartrate, hydrobromide, magnesium)", () => {
+    expect(stripSaltSuffix("escitalopram oxalate")).toBe("escitalopram");
+    expect(stripSaltSuffix("clopidogrel bisulfate")).toBe("clopidogrel");
+    expect(stripSaltSuffix("hydrocodone bitartrate")).toBe("hydrocodone");
+    expect(stripSaltSuffix("dextromethorphan hydrobromide")).toBe(
+      "dextromethorphan"
+    );
+    expect(stripSaltSuffix("omeprazole magnesium")).toBe("omeprazole");
   });
 });

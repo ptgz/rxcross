@@ -367,4 +367,94 @@ describe("prescri client (searchPrescriDrugs)", () => {
       subtitle: "Novalgina",
     });
   });
+
+  it("preserves full multi-ingredient combinations (Dorflex, Bactrim, Clavulin) without colliding with single ingredients", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          resultados: [
+            {
+              tipo: "medicamento",
+              titulo: "Novalgina 500mg",
+              principio_ativo: "Dipirona Monoidratada",
+              slug: "novalgina",
+            },
+            {
+              tipo: "medicamento",
+              titulo: "Dorflex",
+              principio_ativo:
+                "Dipirona Monoidratada 300mg + Citrato de Orfenadrina 35mg + Cafeína 50mg",
+              slug: "dorflex",
+            },
+            {
+              tipo: "medicamento",
+              titulo: "Bactrim",
+              principio_ativo: "Sulfametoxazol + Trimetoprima",
+              slug: "bactrim",
+            },
+            {
+              tipo: "medicamento",
+              titulo: "Sulfametoxazol 400mg",
+              principio_ativo: "Sulfametoxazol",
+              slug: "sulfametoxazol",
+            },
+            {
+              tipo: "medicamento",
+              titulo: "Clavulin",
+              principio_ativo: "Amoxicilina + Clavulanato de Potássio",
+              slug: "clavulin",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const suggestions = await searchPrescriDrugs("dipirona");
+    const slugs = suggestions.map((s) => s.slug);
+
+    expect(slugs).toContain("novalgina");
+    expect(slugs).toContain("dorflex");
+    expect(slugs).toContain("bactrim");
+    expect(slugs).toContain("sulfametoxazol");
+    expect(slugs).toContain("clavulin");
+
+    const dorflex = suggestions.find((s) => s.slug === "dorflex");
+    expect(dorflex?.normalizedName).toBe(
+      "dipirona monoidratada + citrato de orfenadrina + cafeína"
+    );
+    expect(dorflex?.subtitle).toBe("Dorflex");
+
+    const bactrim = suggestions.find((s) => s.slug === "bactrim");
+    expect(bactrim?.normalizedName).toBe("sulfametoxazol + trimetoprima");
+    expect(bactrim?.subtitle).toBe("Bactrim");
+  });
+
+  it("rejects unrelated /busca fallback candidates on bula 404 instead of fetching candidates[0]", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            resultados: [
+              {
+                tipo: "principio_ativo",
+                titulo: "Ibuprofeno",
+                slug: "ibuprofeno",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchPrescriBula(sampleDrug);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("NOT_FOUND");
+  });
 });

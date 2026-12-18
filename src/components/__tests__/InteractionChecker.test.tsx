@@ -212,7 +212,7 @@ describe("InteractionChecker", () => {
       await vi.advanceTimersByTimeAsync(260);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /Aspirin/i }));
+    fireEvent.click(screen.getByRole("option", { name: /Aspirin/i }));
 
     expect(capturedSignal?.aborted).toBe(true);
 

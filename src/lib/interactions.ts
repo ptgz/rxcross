@@ -258,6 +258,14 @@ function getMatchSortGroup(match: LabelExcerptMatch): number {
 
 const CROSS_SENSITIVITY_WINDOW_CHARS = 180;
 
+const CLASS_SECTION_SEVERITY_RANK: Record<LabelSectionKey, number> = {
+  boxed_warning: 0,
+  contraindications: 1,
+  warnings: 2,
+  drug_interactions: 3,
+  adverse_reactions: 4,
+};
+
 const CROSS_SENSITIVITY_CUES = [
   // PT-BR
   "hipersensibilidade",
@@ -268,10 +276,6 @@ const CROSS_SENSITIVITY_CUES = [
   "anafilaxia",
   "broncospasmo",
   "urticaria",
-  "depois do uso",
-  "apos o uso",
-  "apos a administracao",
-  "historico de",
   "reacao cruzada",
   // EN
   "hypersensitivity",
@@ -279,11 +283,17 @@ const CROSS_SENSITIVITY_CUES = [
   "allergic",
   "anaphylaxis",
   "bronchospasm",
-  "history of",
   "cross-reactivity",
-  "after taking",
-  "following use",
 ];
+
+const CONCOMITANT_USE_GUARD_REGEX =
+  /(?<![a-z0-9])(?:concomitant(?:ly)?|coadministr\w*|co-administr\w*|concurrent(?:ly)?|simultane\w*|contraindicated with|contraindicad[oa] com|uso concomitante|administracao concomitante|uso simultaneo)(?![a-z0-9])/i;
+
+export function hasConcomitantCue(text: string): boolean {
+  if (!text) return false;
+  const folded = foldDiacritics(text).toLowerCase();
+  return CONCOMITANT_USE_GUARD_REGEX.test(folded);
+}
 
 const CROSS_SENSITIVITY_CUE_REGEX = new RegExp(
   `(?<![a-z0-9])(?:${CROSS_SENSITIVITY_CUES.map((c) =>
@@ -329,6 +339,7 @@ export function extractCrossSensitivityContext(
 export function hasCrossSensitivityCue(contextWindow: string): boolean {
   if (!contextWindow) return false;
   const folded = foldDiacritics(contextWindow).toLowerCase();
+  if (CONCOMITANT_USE_GUARD_REGEX.test(folded)) return false;
   return CROSS_SENSITIVITY_CUE_REGEX.test(folded);
 }
 
@@ -409,17 +420,44 @@ const OTC_BRAND_STOPWORDS = new Set([
   "women",
 ]);
 
-const LOCAL_NEGATION_REGEX =
-  /(?<![a-z0-9])(?:no|not|without|neither|nor|never|does not|did not|do not|is not|are not|was not|were not|has not|have not|cannot|can not|nao|nem|nunca|sem|ausencia de)(?![a-z0-9])/i;
+const ABSENCE_PRE_NEGATION_REGEX =
+  /(?<![a-z0-9])(?:no (?:evidence of|cases? of|reports? of|risk of|clinically (?:relevant|significant)|significant|qt|qtc|prolongation|inhibition|induction|bleeding|hemorrhage|hyperkalemia|hepatotoxicity|nephrotoxicity|serotonin|torsades|acute|renal|hepatic|liver|kidney|drug-induced|cyp\w*|effect|change)|does not (?:significantly |clinically |markedly |appear to )?(?:cause|prolong|inhibit|induce|increase|affect|produce|result in|lead to)|did not (?:significantly |clinically )?(?:cause|prolong|inhibit|induce|increase|affect|produce|show|demonstrate|observe|report)|(?:is|are|was|were|has|have) not (?:been )?(?:associated with|expected|observed|reported|seen|shown|identified|linked to)|not (?:associated with|expected|observed|reported|seen|shown|likely to cause)|without (?:evidence of|prolongation|inhibition|induction|bleeding|risk of|clinically (?:relevant|significant)|significant|causing|increasing)|neither|nor|ausencia de|sem (?:evidencia de|prolongamento|casos? de|relatos? de|risco de|inibicao|inducao|alterac(?:ao|oes)|efeitos?)|nao (?:houve|causa|prolonga|inibe|induz|aumenta|produz|provoca|altera|apresentou|foi observad[oa]|foram observad[oa]s|foi relatad[oa]|foram relatad[oa]s|ha evidencia de|esta associad[oa] a|estao associad[oa]s a|e esperad[oa]|sao esperad[oa]s|se observou))(?![a-z0-9])/i;
 
-function isLocallyNegated(foldedText: string, matchStart: number): boolean {
+const IMMEDIATE_PRE_ABSENCE_REGEX = /(?:^|(?<![a-z0-9]))(?:no|without)\s+$/i;
+
+const ABSENCE_POST_NEGATION_REGEX =
+  /(?<![a-z0-9])(?:(?:is|are|was|were|has|have) not (?:been )?(?:observed|expected|reported|seen|shown|identified|associated|demonstrated|anticipated)|not (?:observed|expected|reported|seen|shown|anticipated)|did not occur|does not occur|nao (?:foi observad[oa]|foram observad[oa]s|e esperad[oa]|sao esperad[oa]s|foi relatad[oa]|foram relatad[oa]s|foi identificad[oa]|ocorreu|ocorreram|se observou))(?![a-z0-9])/i;
+
+const POST_NEGATION_WINDOW_CHARS = 35;
+
+export function isLocallyNegated(
+  foldedText: string,
+  matchStart: number,
+  matchEnd = matchStart
+): boolean {
   const rawWindowStart = Math.max(0, matchStart - 60);
   let before = foldedText.slice(rawWindowStart, matchStart);
   const boundaryMatch = /[\r\n.!?;](?=[^\r\n.!?;]*$)/.exec(before);
   if (boundaryMatch) {
     before = before.slice(boundaryMatch.index + 1);
   }
-  return LOCAL_NEGATION_REGEX.test(before);
+  if (
+    IMMEDIATE_PRE_ABSENCE_REGEX.test(before) ||
+    ABSENCE_PRE_NEGATION_REGEX.test(before)
+  ) {
+    return true;
+  }
+
+  const rawWindowEnd = Math.min(
+    foldedText.length,
+    matchEnd + POST_NEGATION_WINDOW_CHARS
+  );
+  let after = foldedText.slice(matchEnd, rawWindowEnd);
+  const afterBoundaryMatch = /[\r\n.!?;]/.exec(after);
+  if (afterBoundaryMatch) {
+    after = after.slice(0, afterBoundaryMatch.index);
+  }
+  return ABSENCE_POST_NEGATION_REGEX.test(after);
 }
 
 const MAX_FULL_SECTION_CHARS = 12000;
@@ -695,6 +733,7 @@ export function findDirectionalMatches(
 
         const matchType: ExcerptMatchType =
           isContraindicationOrWarning &&
+          !hasConcomitantCue(item.excerpt) &&
           hasCrossSensitivityCue(item.contextWindow)
             ? "cross_sensitivity"
             : "direct";
@@ -715,7 +754,8 @@ export function findDirectionalMatches(
       }
     }
 
-    // Tier 2: Pharmacological class-level mention
+    // Tier 2: Pharmacological class-level mention (cap at 2 best-scored excerpts per section)
+    const sectionClassMatches: LabelExcerptMatch[] = [];
     for (const group of classGroups) {
       const excerpts = extractExcerptsFromText(combinedText, group.terms, 4);
       for (const item of excerpts) {
@@ -725,11 +765,12 @@ export function findDirectionalMatches(
 
         const matchType: ExcerptMatchType =
           isContraindicationOrWarning &&
+          !hasConcomitantCue(item.excerpt) &&
           hasCrossSensitivityCue(item.contextWindow)
             ? "cross_sensitivity"
             : "class";
 
-        classMatches.push({
+        sectionClassMatches.push({
           sourceDrugName: sourceDrug.name,
           targetDrugName: targetDrug.name,
           matchType,
@@ -745,11 +786,35 @@ export function findDirectionalMatches(
         });
       }
     }
+
+    sectionClassMatches.sort((a, b) => {
+      if (a.matchType !== b.matchType) {
+        return a.matchType === "class" ? -1 : 1;
+      }
+      const scoreDiff =
+        scoreDirectMatchExcerpt(b.excerpt) - scoreDirectMatchExcerpt(a.excerpt);
+      if (scoreDiff !== 0) return scoreDiff;
+      return (
+        getCleanedExcerptLength(b.excerpt) - getCleanedExcerptLength(a.excerpt)
+      );
+    });
+    classMatches.push(...sectionClassMatches.slice(0, 2));
   }
 
   classMatches.sort((a, b) => {
-    if (a.matchType === b.matchType) return 0;
-    return a.matchType === "class" ? -1 : 1;
+    if (a.matchType !== b.matchType) {
+      return a.matchType === "class" ? -1 : 1;
+    }
+    const severityDiff =
+      CLASS_SECTION_SEVERITY_RANK[a.section] -
+      CLASS_SECTION_SEVERITY_RANK[b.section];
+    if (severityDiff !== 0) return severityDiff;
+    const scoreDiff =
+      scoreDirectMatchExcerpt(b.excerpt) - scoreDirectMatchExcerpt(a.excerpt);
+    if (scoreDiff !== 0) return scoreDiff;
+    return (
+      getCleanedExcerptLength(b.excerpt) - getCleanedExcerptLength(a.excerpt)
+    );
   });
 
   // Present direct mentions before class-level mentions; cap class excerpts per direction for readability
@@ -784,7 +849,7 @@ function findDrugRiskEvidence(
     let match: RegExpExecArray | null;
     let validMatch: RegExpExecArray | null = null;
     while ((match = regex.exec(folded)) !== null) {
-      if (!isLocallyNegated(folded, match.index)) {
+      if (!isLocallyNegated(folded, match.index, match.index + match[0].length)) {
         validMatch = match;
         break;
       }
@@ -904,7 +969,6 @@ export function findSharedRiskMatches(
       sectionCategory: primaryEvidence.sectionCategory,
       sectionLabel: primaryEvidence.sectionLabel,
       excerpt: primaryEvidence.excerpt,
-      fullSectionText: primaryEvidence.fullSectionText,
       matchedTerms: Array.from(
         new Set([...evidenceA.matchedTerms, ...evidenceB.matchedTerms])
       ),
@@ -1029,6 +1093,66 @@ export function buildInteractionReport(
   region: Region = "us"
 ): CheckInteractionsResponse {
   const pairs: PairInteractionResult[] = [];
+  const sectionTexts: Record<string, string> = {};
+
+  const getDrugKey = (drug: SelectedDrug) =>
+    drug.rxcui || drug.slug || drug.normalizedName;
+
+  const registerSectionText = (
+    drug: SelectedDrug,
+    section: LabelSectionKey,
+    text?: string
+  ): string | undefined => {
+    if (!text) return undefined;
+    const key = `${getDrugKey(drug)}::${section}`;
+    if (!(key in sectionTexts)) {
+      sectionTexts[key] = capSectionText(text);
+    }
+    return key;
+  };
+
+  const compactMatch = (
+    match: LabelExcerptMatch,
+    drugA: SelectedDrug,
+    drugB: SelectedDrug
+  ): LabelExcerptMatch => {
+    if (match.matchType === "shared_risk" && match.sharedRiskEvidence) {
+      const { drugA: evA, drugB: evB } = match.sharedRiskEvidence;
+      const keyA = registerSectionText(drugA, evA.section, evA.fullSectionText);
+      const keyB = registerSectionText(drugB, evB.section, evB.fullSectionText);
+      const { fullSectionText: _omitTop, ...restMatch } = match;
+      const { fullSectionText: _omitA, ...restA } = evA;
+      const { fullSectionText: _omitB, ...restB } = evB;
+      void _omitTop;
+      void _omitA;
+      void _omitB;
+
+      return {
+        ...restMatch,
+        sharedRiskEvidence: {
+          drugA: { ...restA, sectionTextKey: keyA },
+          drugB: { ...restB, sectionTextKey: keyB },
+        },
+      };
+    }
+
+    if (match.isTherapeuticDuplication) {
+      const { fullSectionText: _omitDup, ...restDup } = match;
+      void _omitDup;
+      return restDup;
+    }
+
+    const sourceDrug =
+      match.sourceDrugName === drugA.name ? drugA : drugB;
+    const sectionTextKey = registerSectionText(
+      sourceDrug,
+      match.section,
+      match.fullSectionText
+    );
+    const { fullSectionText: _omitFull, ...rest } = match;
+    void _omitFull;
+    return sectionTextKey ? { ...rest, sectionTextKey } : rest;
+  };
 
   for (let i = 0; i < drugs.length; i++) {
     for (let j = i + 1; j < drugs.length; j++) {
@@ -1074,8 +1198,8 @@ export function buildInteractionReport(
         ...directionalMatches,
         ...duplicationMatches,
         ...sharedRiskMatches,
-      ].sort(
-        (a, b) => {
+      ]
+        .sort((a, b) => {
           const groupDiff = getMatchSortGroup(a) - getMatchSortGroup(b);
           if (groupDiff !== 0) return groupDiff;
           const sectionDiff =
@@ -1086,8 +1210,8 @@ export function buildInteractionReport(
             EXCERPT_MATCH_TYPE_RANK[a.matchType] -
             EXCERPT_MATCH_TYPE_RANK[b.matchType]
           );
-        }
-      );
+        })
+        .map((match) => compactMatch(match, drugA, drugB));
 
       const missingLabels: string[] = [];
       if (!labelA.found) missingLabels.push(drugA.name);
@@ -1157,6 +1281,7 @@ export function buildInteractionReport(
     checkedAt: new Date().toISOString(),
     drugs: drugsSummary,
     pairs,
+    sectionTexts,
     summary: {
       totalDrugs: drugs.length,
       totalPairs: pairs.length,

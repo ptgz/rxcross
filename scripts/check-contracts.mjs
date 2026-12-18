@@ -34,8 +34,21 @@ function assert(condition, message) {
   }
 }
 
+function redactUrlSecrets(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.searchParams.has("api_key")) {
+      parsed.searchParams.set("api_key", "[REDACTED]");
+    }
+    return parsed.toString();
+  } catch {
+    return String(rawUrl).replace(/([?&]api_key=)[^&]+/gi, "$1[REDACTED]");
+  }
+}
+
 async function fetchJson(path, options = {}) {
   const url = path.startsWith("http") ? path : `${BASE_URL}${path}`;
+  const safeUrl = redactUrlSecrets(url);
   const response = await fetch(url, {
     cache: "no-store",
     ...options,
@@ -53,11 +66,11 @@ async function fetchJson(path, options = {}) {
     data = text ? JSON.parse(text) : null;
   } catch {
     throw new Error(
-      `Expected JSON from ${url} (HTTP ${response.status}), got: ${text.slice(0, 200)}`
+      `Expected JSON from ${safeUrl} (HTTP ${response.status}), got: ${text.slice(0, 200)}`
     );
   }
 
-  return { status: response.status, ok: response.ok, data, url };
+  return { status: response.status, ok: response.ok, data, url: safeUrl };
 }
 
 function assertSuggestionShape(suggestion, context) {
@@ -313,27 +326,120 @@ async function run() {
   });
 
   if (process.env.PRESCRI_API_KEY?.trim()) {
-    await runStep("Upstream Prescri schema (no-store)", async () => {
+    const prescriApiKey = process.env.PRESCRI_API_KEY.trim();
+    let prescriProbeSlug = "varfarina";
+
+    await runStep("Upstream Prescri /busca schema (no-store)", async () => {
       const { status, ok, data, url } = await fetchJson(
         "https://remedios.prescri.com.br/api/public/v1/busca?q=varfarina&limite=3",
         {
           headers: {
-            "x-api-key": process.env.PRESCRI_API_KEY.trim(),
+            "x-api-key": prescriApiKey,
           },
         }
       );
       assert(
         ok && status === 200,
-        `Prescri upstream: expected HTTP 200 from ${url}, got ${status}`
+        `Prescri upstream /busca: expected HTTP 200 from ${url}, got ${status}`
       );
       const list = Array.isArray(data)
         ? data
         : data?.resultados ?? data?.medicamentos ?? data?.bulas ?? data?.data?.resultados ?? data?.data;
       assert(
         Array.isArray(list) && list.length > 0,
-        "Prescri upstream: expected non-empty search results"
+        "Prescri upstream /busca: expected non-empty search results"
       );
-      return `results=${list.length}`;
+
+      const first = list[0];
+      assert(
+        first && typeof first === "object" && !Array.isArray(first),
+        "Prescri upstream /busca: first result must be an object"
+      );
+      const hasNameField = [
+        first.titulo,
+        first.nome,
+        first.name,
+        first.produto,
+        first.medicamento,
+        first.principio_ativo,
+        first.principioAtivo,
+        first.substancia,
+        first.substancias,
+        first.ativo,
+      ].some((v) =>
+        typeof v === "string" ? v.trim().length > 0 : Array.isArray(v) && v.length > 0
+      );
+      assert(
+        hasNameField,
+        "Prescri upstream /busca: first result missing expected title/active-ingredient field"
+      );
+
+      const rawSlug =
+        first.slug ||
+        first.bula_slug ||
+        first.bulaSlug ||
+        first.bula?.slug ||
+        first.url_slug ||
+        first.id;
+      assert(
+        typeof rawSlug === "string" && rawSlug.trim().length > 0,
+        "Prescri upstream /busca: first result missing expected slug field"
+      );
+      if (/^[a-z0-9_-]+$/i.test(rawSlug.trim())) {
+        prescriProbeSlug = rawSlug.trim().toLowerCase();
+      }
+
+      return `results=${list.length}, slug=${prescriProbeSlug}`;
+    });
+
+    await runStep("Upstream Prescri /bulas/{slug} schema (no-store)", async () => {
+      const { status, ok, data, url } = await fetchJson(
+        `https://remedios.prescri.com.br/api/public/v1/bulas/${encodeURIComponent(prescriProbeSlug)}`,
+        {
+          headers: {
+            "x-api-key": prescriApiKey,
+          },
+        }
+      );
+      assert(
+        ok && status === 200,
+        `Prescri upstream /bulas: expected HTTP 200 from ${url}, got ${status}`
+      );
+      const bula = data?.dados ?? data?.bula ?? data?.data ?? data;
+      assert(
+        bula && typeof bula === "object" && !Array.isArray(bula),
+        "Prescri upstream /bulas: response must contain a bula object"
+      );
+
+      const hasSectionContainer =
+        Array.isArray(bula.secoes) ||
+        Boolean(bula.secoes && typeof bula.secoes === "object") ||
+        Array.isArray(bula.sections) ||
+        Boolean(bula.sections && typeof bula.sections === "object") ||
+        Array.isArray(bula.conteudo) ||
+        Boolean(bula.conteudo && typeof bula.conteudo === "object") ||
+        Object.keys(bula).some((key) =>
+          /interac|contraindic|advertenc|precauc|tarja_preta|reac/i.test(key)
+        );
+      assert(
+        hasSectionContainer,
+        "Prescri upstream /bulas: missing expected secoes/sections/conteudo fields"
+      );
+
+      const hasIdentityField = Boolean(
+        bula.principio?.nome ||
+          bula.principio_ativo ||
+          bula.principioAtivo ||
+          bula.nome ||
+          bula.nome_comercial ||
+          bula.bula_fonte?.medicamento_nome
+      );
+      assert(
+        hasIdentityField,
+        "Prescri upstream /bulas: missing expected drug identity field (principio/nome/bula_fonte)"
+      );
+
+      return `slug=${prescriProbeSlug}`;
     });
   } else {
     console.log("SKIP  Upstream Prescri schema (no-store) - PRESCRI_API_KEY not set");

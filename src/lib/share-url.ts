@@ -143,8 +143,55 @@ export function isSameSelectedDrug(
   );
 }
 
+const SUGGESTION_MATCH_STOPWORDS = new Set([
+  "de",
+  "da",
+  "do",
+  "dos",
+  "das",
+  "e",
+  "and",
+  "or",
+  "with",
+  "com",
+  "sodium",
+  "potassium",
+  "hydrochloride",
+  "hcl",
+  "calcium",
+  "magnesium",
+  "oxalate",
+  "bisulfate",
+  "bitartrate",
+  "hydrobromide",
+  "sodica",
+  "sodico",
+  "potassica",
+  "potassico",
+  "monoidratada",
+  "monoidratado",
+  "cloridrato",
+  "maleato",
+  "oxalato",
+  "sulfato",
+  "mesilato",
+  "besilato",
+  "tartarato",
+  "succinato",
+  "fosfato",
+  "fumarato",
+  "citrato",
+]);
+
+function tokenizeForMatch(value: string): string[] {
+  return foldForMatch(value)
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 3 && !SUGGESTION_MATCH_STOPWORDS.has(token));
+}
+
 /**
  * Picks the best matching suggestion from `/api/drugs` for a URL drug term.
+ * Returns null if no candidate shares meaningful normalized or token overlap.
  */
 export function pickBestDrugSuggestion(
   term: string,
@@ -154,6 +201,7 @@ export function pickBestDrugSuggestion(
 
   const termFolded = foldForMatch(term);
   const termSlug = slugForMatch(term);
+  if (!termFolded) return null;
 
   // 1. Exact match on slug, normalizedName, name, or RxCUI
   const exact = suggestions.find((s) => {
@@ -167,13 +215,54 @@ export function pickBestDrugSuggestion(
   if (exact) return exact;
 
   // 2. Prefix match on normalizedName or name
-  const prefix = suggestions.find(
-    (s) =>
-      foldForMatch(s.normalizedName).startsWith(termFolded) ||
-      foldForMatch(s.name).startsWith(termFolded)
-  );
-  if (prefix) return prefix;
+  if (termFolded.length >= 3) {
+    const prefix = suggestions.find(
+      (s) =>
+        foldForMatch(s.normalizedName).startsWith(termFolded) ||
+        foldForMatch(s.name).startsWith(termFolded)
+    );
+    if (prefix) return prefix;
+  }
 
-  // 3. Fallback to highest-ranked API suggestion
-  return suggestions[0];
+  // 3. Require meaningful token overlap (never blindly return an unrelated suggestions[0])
+  const termTokens = tokenizeForMatch(term);
+  if (termTokens.length === 0) return null;
+
+  let bestSuggestion: DrugSuggestion | null = null;
+  let bestRatio = -1;
+  let bestOverlap = -1;
+  let bestExtra = Number.POSITIVE_INFINITY;
+
+  for (const s of suggestions) {
+    const sTokens = new Set([
+      ...tokenizeForMatch(s.normalizedName),
+      ...tokenizeForMatch(s.name),
+      ...(s.subtitle ? tokenizeForMatch(s.subtitle) : []),
+    ]);
+    if (sTokens.size === 0) continue;
+
+    const overlapCount = termTokens.filter((token) => sTokens.has(token)).length;
+    if (overlapCount === 0) continue;
+
+    const ratio = overlapCount / termTokens.length;
+    if (termTokens.length === 1) {
+      if (overlapCount !== 1) continue;
+    } else if (overlapCount < 2 || ratio < 0.5) {
+      continue;
+    }
+
+    const extraTokens = sTokens.size - overlapCount;
+    if (
+      ratio > bestRatio ||
+      (ratio === bestRatio && overlapCount > bestOverlap) ||
+      (ratio === bestRatio && overlapCount === bestOverlap && extraTokens < bestExtra)
+    ) {
+      bestSuggestion = s;
+      bestRatio = ratio;
+      bestOverlap = overlapCount;
+      bestExtra = extraTokens;
+    }
+  }
+
+  return bestSuggestion;
 }

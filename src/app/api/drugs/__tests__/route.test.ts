@@ -169,4 +169,63 @@ describe("GET /api/drugs", () => {
     expect(rateRes.status).toBe(429);
     expect(rateData.code).toBe("RATE_LIMITED");
   });
+
+  it("does not cache empty upstream results or partial RxNorm failures for 24 hours", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL) => {
+        const url = String(input);
+        if (url.includes("/drugs.json")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ drugGroup: {} }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            })
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ approximateGroup: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        );
+      })
+    );
+
+    const emptyRes = await GET(createDrugsRequest("q=nonexistentdrug&region=us"));
+    expect(emptyRes.status).toBe(200);
+    expect(emptyRes.headers.get("Cache-Control")).not.toContain("s-maxage=86400");
+    expect(emptyRes.headers.get("Cache-Control")).toContain("max-age=60");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL) => {
+        const url = String(input);
+        if (url.includes("/drugs.json")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                drugGroup: {
+                  conceptGroup: [
+                    {
+                      tty: "IN",
+                      conceptProperties: [
+                        { rxcui: "11289", name: "warfarin", tty: "IN" },
+                      ],
+                    },
+                  ],
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 503 }));
+      })
+    );
+
+    const partialRes = await GET(createDrugsRequest("q=warfarin&region=us"));
+    expect(partialRes.status).toBe(200);
+    expect(partialRes.headers.get("Cache-Control")).toBe("no-store");
+  });
 });

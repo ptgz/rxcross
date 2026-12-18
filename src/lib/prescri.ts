@@ -184,6 +184,130 @@ function extractTextBlocks(value: unknown): string[] {
   return [];
 }
 
+function buildIngredientDedupeKey(name: string): string {
+  const parts = name
+    .split(/\s*(?:\+|\/|,|;|\|)\s*/)
+    .map((part) => foldDiacritics(part).toLowerCase().replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  return Array.from(new Set(parts)).sort().join(" + ");
+}
+
+function formatActiveIngredientCombination(parts: string[]): string {
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+
+  for (const part of parts) {
+    const normalized = normalizeDrugName(part);
+    if (!normalized || normalized.length < 2) continue;
+    const key = foldDiacritics(normalized).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(normalized);
+  }
+
+  return cleaned.join(" + ");
+}
+
+const PT_MATCH_STOPWORDS = new Set([
+  "de",
+  "da",
+  "do",
+  "dos",
+  "das",
+  "e",
+  "and",
+  "com",
+]);
+
+function tokenizeForPrescriMatch(value: string): string[] {
+  return foldDiacritics(value)
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 3 && !PT_MATCH_STOPWORDS.has(token));
+}
+
+function pickMatchingPrescriCandidate(
+  drug: SelectedDrug,
+  candidates: DrugSuggestion[]
+): DrugSuggestion | null {
+  if (candidates.length === 0) return null;
+
+  const targetRaw = drug.name || drug.normalizedName;
+  const targetSlug = drug.slug?.trim().toLowerCase() || "";
+  const targetFolded = foldDiacritics(targetRaw).toLowerCase().trim();
+  const targetNormFolded = foldDiacritics(drug.normalizedName || targetRaw)
+    .toLowerCase()
+    .trim();
+  const targetKey = buildIngredientDedupeKey(targetRaw);
+  const targetIsMulti = targetKey.includes(" + ");
+  const targetTokens = tokenizeForPrescriMatch(targetRaw);
+
+  // 1. Exact slug, ingredient-set dedupeKey, normalized name, or commercial subtitle match
+  const exact = candidates.find((candidate) => {
+    const candSlug = candidate.slug?.trim().toLowerCase() || "";
+    if (targetSlug && candSlug && candSlug === targetSlug) return true;
+    const candKey = buildIngredientDedupeKey(candidate.normalizedName);
+    if (targetKey && candKey === targetKey) return true;
+    const candFolded = foldDiacritics(candidate.normalizedName).toLowerCase().trim();
+    if (candFolded === targetFolded || candFolded === targetNormFolded) return true;
+    if (candidate.subtitle) {
+      const subFolded = foldDiacritics(candidate.subtitle).toLowerCase().trim();
+      if (subFolded === targetFolded || subFolded === targetNormFolded) return true;
+    }
+    return false;
+  });
+  if (exact) return exact;
+
+  // 2. Prefix match preserving single- vs multi-ingredient cardinality
+  const prefix = candidates.find((candidate) => {
+    const candKey = buildIngredientDedupeKey(candidate.normalizedName);
+    if (candKey.includes(" + ") !== targetIsMulti) return false;
+    const candFolded = foldDiacritics(candidate.normalizedName).toLowerCase().trim();
+    return (
+      (targetFolded.length >= 4 && candFolded.startsWith(targetFolded)) ||
+      (candFolded.length >= 4 && targetFolded.startsWith(candFolded))
+    );
+  });
+  if (prefix) return prefix;
+
+  // 3. Meaningful token overlap check (reject unrelated fallback candidates)
+  if (targetTokens.length === 0) return null;
+
+  let bestCandidate: DrugSuggestion | null = null;
+  let bestScore = -1;
+
+  for (const candidate of candidates) {
+    const candKey = buildIngredientDedupeKey(candidate.normalizedName);
+    if (candKey.includes(" + ") !== targetIsMulti) continue;
+
+    const candTokenSet = new Set([
+      ...tokenizeForPrescriMatch(candidate.normalizedName),
+      ...tokenizeForPrescriMatch(candidate.subtitle ?? ""),
+    ]);
+    if (candTokenSet.size === 0) continue;
+
+    const overlapCount = targetTokens.filter((token) =>
+      candTokenSet.has(token)
+    ).length;
+    if (overlapCount === 0) continue;
+
+    const ratio = overlapCount / targetTokens.length;
+    if (targetTokens.length === 1) {
+      if (overlapCount !== 1) continue;
+    } else if (overlapCount < 2 || ratio < 0.5) {
+      continue;
+    }
+
+    const score = ratio * 100 + overlapCount * 10 - (candTokenSet.size - overlapCount);
+    if (score > bestScore) {
+      bestScore = score;
+      bestCandidate = candidate;
+    }
+  }
+
+  return bestCandidate;
+}
+
 function extractSearchCandidateItems(payload: unknown): Record<string, unknown>[] {
   if (Array.isArray(payload)) {
     return payload.map(asRecord).filter((r): r is Record<string, unknown> => r !== null);
@@ -308,17 +432,19 @@ export async function searchPrescriDrugs(query: string): Promise<DrugSuggestion[
       readString(item.nomeComercial) ||
       (itemType !== "principio_ativo" ? rawTitle : "");
 
-    const primaryRaw =
+    const primaryParts =
       itemType === "principio_ativo"
-        ? rawTitle || activeIngredients[0]
-        : activeIngredients[0] || rawTitle;
-    if (!primaryRaw) continue;
-
-    const cleanName = normalizeDrugName(primaryRaw);
+        ? rawTitle
+          ? readStringArray(rawTitle)
+          : activeIngredients
+        : activeIngredients.length > 0
+          ? activeIngredients
+          : readStringArray(rawTitle);
+    const cleanName = formatActiveIngredientCombination(primaryParts);
     if (!cleanName || cleanName.length < 2) continue;
 
     const normalizedName = cleanName.toLowerCase();
-    const dedupeKey = foldDiacritics(normalizedName);
+    const dedupeKey = buildIngredientDedupeKey(cleanName);
 
     const bulaObj = asRecord(item.bula);
     const slug =
@@ -334,10 +460,18 @@ export async function searchPrescriDrugs(query: string): Promise<DrugSuggestion[
     seenKeys.add(dedupeKey);
 
     const displayName = toTitleCase(cleanName);
+    const normalizedCommercial = rawCommercial
+      ? normalizeDrugName(rawCommercial)
+      : "";
+    const commercialKey = normalizedCommercial
+      ? buildIngredientDedupeKey(normalizedCommercial)
+      : "";
     const brandHint =
-      rawCommercial &&
-      foldDiacritics(rawCommercial).toLowerCase() !== dedupeKey
-        ? toTitleCase(normalizeDrugName(rawCommercial))
+      normalizedCommercial &&
+      commercialKey !== dedupeKey &&
+      foldDiacritics(normalizedCommercial).toLowerCase() !==
+        foldDiacritics(normalizedName)
+        ? toTitleCase(normalizedCommercial)
         : undefined;
 
     suggestions.push({
@@ -597,7 +731,8 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
     // Fallback: resolve canonical slug via /busca if direct slug lookup returned 404
     if (!payload && lastStatus === 404) {
       const candidates = await searchPrescriDrugs(drug.name || drug.normalizedName);
-      const fallbackSlug = candidates[0]?.slug;
+      const matchedCandidate = pickMatchingPrescriCandidate(drug, candidates);
+      const fallbackSlug = matchedCandidate?.slug;
       if (fallbackSlug && fallbackSlug !== resolvedSlug) {
         resolvedSlug = fallbackSlug;
         const retry = await requestBulaBySlug(resolvedSlug, apiKey);

@@ -86,7 +86,8 @@ export interface SharedRiskDrugEvidence {
   sectionCategory: SectionCategory;
   sectionLabel: string;
   excerpt: string;
-  fullSectionText: string;
+  fullSectionText?: string;
+  sectionTextKey?: string;
   matchedTerms: string[];
   primaryMatchedTerm: string;
   dailyMedUrl: string | null;
@@ -110,7 +111,8 @@ export interface LabelExcerptMatch {
   sectionCategory: SectionCategory;
   sectionLabel: string;
   excerpt: string;
-  fullSectionText: string;
+  fullSectionText?: string;
+  sectionTextKey?: string;
   matchedTerms: string[];
   sourceDailyMedUrl: string | null;
   additionalMentions?: number;
@@ -147,6 +149,7 @@ export interface CheckInteractionsResponse {
     errorMessage?: string;
   }>;
   pairs: PairInteractionResult[];
+  sectionTexts?: Record<string, string>;
   summary: {
     totalDrugs: number;
     totalPairs: number;

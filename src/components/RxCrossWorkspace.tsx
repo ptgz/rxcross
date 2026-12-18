@@ -5,7 +5,7 @@ import Image from "next/image";
 import { resolveDrugsForRegion } from "@/lib/drug-aliases";
 import { translations } from "@/lib/i18n";
 import { parseExplicitRegion } from "@/lib/region";
-import { replaceShareUrl } from "@/lib/share-url";
+import { parseShareDrugsParam, replaceShareUrl } from "@/lib/share-url";
 import type { Region, SelectedDrug } from "@/lib/types";
 import { DisclaimerBar } from "./DisclaimerBar";
 import {
@@ -88,7 +88,19 @@ export function RxCrossWorkspace({
       if (nextRegion === region || isSwitchingRegion) return;
 
       setRegionSwitchError(null);
-      const drugsToResolve = sourceDrugsOverride ?? activeDrugs;
+      const urlTerms =
+        !sourceDrugsOverride && activeDrugs.length === 0
+          ? parseShareDrugsParam(window.location.search)
+          : [];
+      const drugsToResolve: SelectedDrug[] =
+        sourceDrugsOverride ??
+        (activeDrugs.length > 0
+          ? activeDrugs
+          : urlTerms.map((term) => ({
+              rxcui: "",
+              name: term,
+              normalizedName: term.toLowerCase(),
+            })));
 
       if (drugsToResolve.length === 0) {
         setPendingHandoff(null);

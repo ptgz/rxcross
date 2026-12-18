@@ -93,6 +93,8 @@ src/
 │   ├── layout.tsx                 # Newsreader + IBM Plex Sans fonts and metadataBase
 │   ├── opengraph-image.tsx        # Generated Open Graph preview image (1200×630)
 │   ├── page.tsx                   # Main checker workspace
+│   ├── robots.ts                  # Robots.txt route metadata (sitemap URL)
+│   ├── sitemap.ts                 # XML sitemap route metadata
 │   └── twitter-image.tsx          # Dynamic Twitter/X summary card image
 ├── components/
 │   ├── __tests__/

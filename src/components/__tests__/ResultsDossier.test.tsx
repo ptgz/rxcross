@@ -124,12 +124,37 @@ function makeTierFilterFixture(): CheckInteractionsResponse {
             riskId: "qt_prolongation",
             riskLabel: "QT interval prolongation",
             riskCategory: "pharmacodynamic",
+            sharedRiskEvidence: {
+              drugA: {
+                drugName: "Escitalopram",
+                section: "warnings",
+                sectionCategory: "warning",
+                sectionLabel: "Warnings & Precautions",
+                excerpt: "Escitalopram may cause dose-dependent QT prolongation.",
+                sectionTextKey: "321988::warnings",
+                matchedTerms: ["QT prolongation"],
+                primaryMatchedTerm: "QT prolongation",
+                dailyMedUrl:
+                  "https://dailymed.nlm.nih.gov/dailymed/lookup.cfm?setid=set-escitalopram",
+              },
+              drugB: {
+                drugName: "Azithromycin",
+                section: "warnings",
+                sectionCategory: "warning",
+                sectionLabel: "Warnings & Precautions",
+                excerpt: "Azithromycin has been associated with QT prolongation.",
+                sectionTextKey: "18631::warnings",
+                matchedTerms: ["QT prolongation"],
+                primaryMatchedTerm: "QT prolongation",
+                dailyMedUrl:
+                  "https://dailymed.nlm.nih.gov/dailymed/lookup.cfm?setid=set-azithromycin",
+              },
+            },
             primaryMatchedTerm: "QT prolongation",
             section: "warnings",
             sectionCategory: "warning",
             sectionLabel: "Warnings & Precautions",
-            excerpt: "Both labels warn about QT prolongation.",
-            fullSectionText: "Both labels warn about QT prolongation.",
+            excerpt: "Escitalopram may cause dose-dependent QT prolongation.",
             matchedTerms: ["QT prolongation"],
             sourceDailyMedUrl:
               "https://dailymed.nlm.nih.gov/dailymed/lookup.cfm?setid=set-escitalopram",
@@ -137,6 +162,12 @@ function makeTierFilterFixture(): CheckInteractionsResponse {
         ],
       },
     ],
+    sectionTexts: {
+      "321988::warnings":
+        "Expanded escitalopram warning covering QT prolongation.",
+      "18631::warnings":
+        "Expanded azithromycin warning covering QT prolongation.",
+    },
     summary: {
       totalDrugs: 4,
       totalPairs: 2,
@@ -174,7 +205,10 @@ describe("ResultsDossier", () => {
       screen.getByText(/Concomitant use of/i)
     ).toBeTruthy();
     expect(
-      screen.getByText(/Both labels warn about/i)
+      screen.getByText(/Escitalopram may cause dose-dependent/i)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Azithromycin has been associated with/i)
     ).toBeTruthy();
 
     // Filter to Direct mentions
@@ -183,21 +217,30 @@ describe("ResultsDossier", () => {
     expect(allPill.getAttribute("aria-pressed")).toBe("false");
     expect(screen.getAllByRole("article")).toHaveLength(1);
     expect(screen.getByText(/Concomitant use of/i)).toBeTruthy();
-    expect(screen.queryByText(/Both labels warn about/i)).toBeNull();
+    expect(
+      screen.queryByText(/Escitalopram may cause dose-dependent/i)
+    ).toBeNull();
 
     // Filter to Shared risks
     fireEvent.click(sharedRiskPill);
     expect(sharedRiskPill.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getAllByRole("article")).toHaveLength(1);
     expect(screen.queryByText(/Concomitant use of/i)).toBeNull();
-    expect(screen.getByText(/Both labels warn about/i)).toBeTruthy();
+    expect(
+      screen.getByText(/Escitalopram may cause dose-dependent/i)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Azithromycin has been associated with/i)
+    ).toBeTruthy();
 
     // Reset to All
     fireEvent.click(allPill);
     expect(allPill.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getAllByRole("article")).toHaveLength(2);
     expect(screen.getByText(/Concomitant use of/i)).toBeTruthy();
-    expect(screen.getByText(/Both labels warn about/i)).toBeTruthy();
+    expect(
+      screen.getByText(/Escitalopram may cause dose-dependent/i)
+    ).toBeTruthy();
   });
 
   it("renders all pairs and matches during PDF export even when a tier filter is active, then restores the filter on afterprint", () => {
@@ -205,7 +248,9 @@ describe("ResultsDossier", () => {
     const printSpy = vi.fn(() => {
       // During window.print(), all 2 articles must be rendered regardless of activeFilter
       expect(screen.getAllByRole("article")).toHaveLength(2);
-      expect(screen.getByText(/Both labels warn about/i)).toBeTruthy();
+      expect(
+        screen.getByText(/Escitalopram may cause dose-dependent/i)
+      ).toBeTruthy();
     });
     Object.defineProperty(window, "print", {
       value: printSpy,
@@ -218,14 +263,18 @@ describe("ResultsDossier", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /^Direct \(1\)/i }));
       expect(screen.getAllByRole("article")).toHaveLength(1);
-      expect(screen.queryByText(/Both labels warn about/i)).toBeNull();
+      expect(
+        screen.queryByText(/Escitalopram may cause dose-dependent/i)
+      ).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: /Export PDF/i }));
       expect(printSpy).toHaveBeenCalledTimes(1);
 
       fireEvent(window, new Event("afterprint"));
       expect(screen.getAllByRole("article")).toHaveLength(1);
-      expect(screen.queryByText(/Both labels warn about/i)).toBeNull();
+      expect(
+        screen.queryByText(/Escitalopram may cause dose-dependent/i)
+      ).toBeNull();
     } finally {
       Object.defineProperty(window, "print", {
         value: originalPrint,
@@ -233,5 +282,62 @@ describe("ResultsDossier", () => {
         writable: true,
       });
     }
+  });
+
+  it("resolves deduplicated full section text from report.sectionTexts via sectionTextKey", () => {
+    const fixture = makeTierFilterFixture();
+    fixture.sectionTexts = {
+      "11289::drug_interactions":
+        "Expanded deduplicated section text referencing ibuprofen bleeding.",
+    };
+    fixture.pairs[0].matches[0] = {
+      ...fixture.pairs[0].matches[0],
+      fullSectionText: undefined,
+      sectionTextKey: "11289::drug_interactions",
+    };
+
+    render(<ResultsDossier report={fixture} />);
+
+    const showButtons = screen.getAllByRole("button", {
+      name: /Show full section/i,
+    });
+    fireEvent.click(showButtons[0]);
+
+    expect(
+      screen.getByText(/Expanded deduplicated section text referencing/i)
+    ).toBeTruthy();
+  });
+
+  it("renders side-by-side shared_risk evidence and never falls through to cross_sensitivity when evidence is missing", () => {
+    const fixture = makeTierFilterFixture();
+    const { rerender } = render(<ResultsDossier report={fixture} />);
+
+    // Both sides render side-by-side and expand from report.sectionTexts
+    expect(
+      screen.getByText(/Escitalopram may cause dose-dependent/i)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Azithromycin has been associated with/i)
+    ).toBeTruthy();
+
+    const showButtons = screen.getAllByRole("button", {
+      name: /Show full section/i,
+    });
+    // Button 0 is Warfarin direct match; buttons 1 and 2 are the shared_risk sides
+    fireEvent.click(showButtons[1]);
+    expect(
+      screen.getByText(/Expanded escitalopram warning covering/i)
+    ).toBeTruthy();
+
+    // Remove sharedRiskEvidence and ensure it still renders Shared additive risk, NOT Cross-sensitivity
+    const withoutEvidence = makeTierFilterFixture();
+    withoutEvidence.pairs[1].matches[0] = {
+      ...withoutEvidence.pairs[1].matches[0],
+      sharedRiskEvidence: undefined,
+    };
+    rerender(<ResultsDossier report={withoutEvidence} />);
+
+    expect(screen.getAllByText("Shared additive risk")).toHaveLength(2);
+    expect(screen.queryByText("Cross-sensitivity / history")).toBeNull();
   });
 });

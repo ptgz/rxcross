@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PrescriApiError, searchPrescriDrugs } from "@/lib/prescri";
 import { createRateLimiter, getClientIp } from "@/lib/rate-limit";
-import { searchRxNormDrugs } from "@/lib/rxnorm";
+import { searchRxNormDrugsWithMeta } from "@/lib/rxnorm";
 import type { Region } from "@/lib/types";
 
 const SUCCESS_CACHE_CONTROL =
   "public, s-maxage=86400, stale-while-revalidate=604800";
+const EMPTY_CACHE_CONTROL = "public, max-age=60";
 const ERROR_CACHE_CONTROL = "no-store";
 
 const drugsRateLimiter = createRateLimiter({
@@ -78,7 +79,10 @@ export async function GET(request: NextRequest) {
         {
           status: 200,
           headers: {
-            "Cache-Control": SUCCESS_CACHE_CONTROL,
+            "Cache-Control":
+              suggestions.length > 0
+                ? SUCCESS_CACHE_CONTROL
+                : EMPTY_CACHE_CONTROL,
           },
         }
       );
@@ -116,7 +120,13 @@ export async function GET(request: NextRequest) {
 
   // Default: US (RxNorm IN / MIN)
   try {
-    const suggestions = await searchRxNormDrugs(query);
+    const { suggestions, partialFailure } =
+      await searchRxNormDrugsWithMeta(query);
+    const cacheControl = partialFailure
+      ? ERROR_CACHE_CONTROL
+      : suggestions.length > 0
+        ? SUCCESS_CACHE_CONTROL
+        : EMPTY_CACHE_CONTROL;
     return NextResponse.json(
       {
         query,
@@ -127,7 +137,7 @@ export async function GET(request: NextRequest) {
       {
         status: 200,
         headers: {
-          "Cache-Control": SUCCESS_CACHE_CONTROL,
+          "Cache-Control": cacheControl,
         },
       }
     );

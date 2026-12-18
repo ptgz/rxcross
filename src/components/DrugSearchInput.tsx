@@ -13,6 +13,10 @@ const MAX_CACHE_ENTRIES = 100;
 const drugSearchCache = new Map<string, DrugSuggestion[]>();
 
 function setCachedSuggestions(key: string, items: DrugSuggestion[]) {
+  if (items.length === 0) {
+    drugSearchCache.delete(key);
+    return;
+  }
   if (drugSearchCache.size >= MAX_CACHE_ENTRIES && !drugSearchCache.has(key)) {
     const oldestKey = drugSearchCache.keys().next().value;
     if (oldestKey !== undefined) {
@@ -48,6 +52,7 @@ export function DrugSearchInput({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const optionRefs = useRef<Array<HTMLLIElement | null>>([]);
   const searchAbortRef = useRef<AbortController | null>(null);
   const multiAbortRef = useRef<AbortController | null>(null);
   const listboxId = useId();
@@ -58,6 +63,7 @@ export function DrugSearchInput({
   const debounceMs = isBr ? 400 : 260;
   const multiTerms = parseMultiDrugQuery(query);
   const isMultiMode = multiTerms.length >= 2;
+  const hasListboxOptions = isMultiMode || (!errorMessage && suggestions.length > 0);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -67,6 +73,7 @@ export function DrugSearchInput({
         !containerRef.current.contains(event.target as Node)
       ) {
         setIsOpen(false);
+        setActiveIndex(-1);
       }
     }
     document.addEventListener("mousedown", handleOutsideClick);
@@ -75,6 +82,12 @@ export function DrugSearchInput({
       multiAbortRef.current?.abort();
     };
   }, []);
+
+  // Keep keyboard-highlighted option scrolled into view
+  useEffect(() => {
+    if (!isOpen || activeIndex < 0) return;
+    optionRefs.current[activeIndex]?.scrollIntoView?.({ block: "nearest" });
+  }, [isOpen, activeIndex]);
 
   // Debounced search against GET /api/drugs?q=...&region=us|br
   useEffect(() => {
@@ -310,6 +323,9 @@ export function DrugSearchInput({
         setIsOpen(true);
       }
     } finally {
+      if (multiAbortRef.current === controller) {
+        multiAbortRef.current = null;
+      }
       if (!controller.signal.aborted) {
         setIsResolvingMulti(false);
       }
@@ -323,11 +339,23 @@ export function DrugSearchInput({
         void handleChooseMulti();
       } else if (event.key === "Escape") {
         setIsOpen(false);
+        setActiveIndex(-1);
+      } else if (event.key === "ArrowDown" && !isOpen) {
+        event.preventDefault();
+        setIsOpen(true);
+        setActiveIndex(0);
       }
       return;
     }
 
-    if (!isOpen) return;
+    if (!isOpen) {
+      if (event.key === "ArrowDown" && suggestions.length > 0) {
+        event.preventDefault();
+        setIsOpen(true);
+        setActiveIndex(0);
+      }
+      return;
+    }
 
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -348,6 +376,7 @@ export function DrugSearchInput({
       }
     } else if (event.key === "Escape") {
       setIsOpen(false);
+      setActiveIndex(-1);
     }
   }
 
@@ -382,14 +411,24 @@ export function DrugSearchInput({
           type="text"
           role="combobox"
           aria-expanded={isOpen}
-          aria-controls={listboxId}
+          aria-controls={isOpen && hasListboxOptions ? listboxId : undefined}
           aria-autocomplete="list"
           aria-activedescendant={
-            activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined
+            isOpen && hasListboxOptions && activeIndex >= 0
+              ? `${listboxId}-opt-${activeIndex}`
+              : undefined
           }
           disabled={isAtLimit}
           value={query}
           onChange={(e) => {
+            if (multiAbortRef.current) {
+              multiAbortRef.current.abort();
+              multiAbortRef.current = null;
+            }
+            if (isResolvingMulti) {
+              setIsResolvingMulti(false);
+            }
+
             const nextValue = e.target.value;
             setQuery(nextValue);
             setMultiNotice(null);
@@ -433,7 +472,7 @@ export function DrugSearchInput({
           }
           autoComplete="off"
           spellCheck={false}
-          className={`w-full rounded-md border border-border-strong bg-surface py-3 pl-10 text-[15px] text-ink placeholder:text-muted/70 transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:bg-paper disabled:text-muted ${
+          className={`w-full rounded-md border border-border-strong bg-surface py-3 pl-10 text-base text-ink placeholder:text-muted/70 transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:bg-paper disabled:text-muted ${
             isLoading && !isMultiMode && query.trim().length >= minQueryLength
               ? "pr-24"
               : "pr-3.5"
@@ -470,11 +509,7 @@ export function DrugSearchInput({
       )}
 
       {isOpen && (
-        <div
-          id={listboxId}
-          role="listbox"
-          className="absolute z-20 mt-1.5 w-full overflow-hidden rounded-md border border-border-strong bg-surface shadow-[0_8px_24px_rgba(20,34,32,0.08)]"
-        >
+        <div className="absolute z-20 mt-1.5 w-full overflow-hidden rounded-md border border-border-strong bg-surface shadow-[0_8px_24px_rgba(20,34,32,0.08)]">
           {isMultiMode ? (
             <>
               {errorMessage && (
@@ -485,36 +520,46 @@ export function DrugSearchInput({
                   {errorMessage}
                 </div>
               )}
-              <ul className="divide-y divide-border/60">
+              <ul
+                id={listboxId}
+                role="listbox"
+                className="divide-y divide-border/60"
+              >
                 <li
+                  ref={(el) => {
+                    optionRefs.current[0] = el;
+                  }}
                   id={`${listboxId}-opt-0`}
                   role="option"
-                  aria-selected={true}
+                  tabIndex={-1}
+                  aria-selected={activeIndex === 0}
                   aria-disabled={isResolvingMulti}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (!isResolvingMulti) {
+                      void handleChooseMulti();
+                    }
+                  }}
+                  className={`flex w-full items-center justify-between gap-3 bg-accent-soft/75 px-4 py-3 text-left text-sm text-ink transition-colors hover:bg-accent-soft ${
+                    isResolvingMulti ? "cursor-wait opacity-80" : "cursor-pointer"
+                  }`}
                 >
-                  <button
-                    type="button"
-                    disabled={isResolvingMulti}
-                    onClick={() => void handleChooseMulti()}
-                    className="flex w-full items-center justify-between gap-3 bg-accent-soft/75 px-4 py-3 text-left text-sm text-ink transition-colors hover:bg-accent-soft disabled:cursor-wait disabled:opacity-80"
-                  >
-                    <span className="min-w-0">
-                      <span className="block font-medium text-ink">
-                        {isResolvingMulti
-                          ? t.multiAddLoading(multiTerms.length)
-                          : t.multiAddTitle(
-                              multiTerms.length,
-                              multiTerms.join(", ")
-                            )}
-                      </span>
-                      <span className="mt-0.5 block text-xs text-muted">
-                        {t.multiAddSubtitle}
-                      </span>
+                  <span className="min-w-0">
+                    <span className="block font-medium text-ink">
+                      {isResolvingMulti
+                        ? t.multiAddLoading(multiTerms.length)
+                        : t.multiAddTitle(
+                            multiTerms.length,
+                            multiTerms.join(", ")
+                          )}
                     </span>
-                    {isResolvingMulti && (
-                      <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
-                    )}
-                  </button>
+                    <span className="mt-0.5 block text-xs text-muted">
+                      {t.multiAddSubtitle}
+                    </span>
+                  </span>
+                  {isResolvingMulti && (
+                    <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
+                  )}
                 </li>
               </ul>
             </>
@@ -533,7 +578,11 @@ export function DrugSearchInput({
               <span className="text-ink">{t.emptyExamples[1]}</span>).
             </div>
           ) : (
-            <ul className="max-h-72 divide-y divide-border/60 overflow-y-auto">
+            <ul
+              id={listboxId}
+              role="listbox"
+              className="max-h-72 divide-y divide-border/60 overflow-y-auto"
+            >
               {suggestions.map((item, idx) => {
                 const alreadyAdded = isAlreadySelected(item);
                 const isActive = idx === activeIndex;
@@ -541,42 +590,46 @@ export function DrugSearchInput({
                 return (
                   <li
                     key={`${item.rxcui || item.slug || idx}-${item.normalizedName}`}
+                    ref={(el) => {
+                      optionRefs.current[idx] = el;
+                    }}
                     id={`${listboxId}-opt-${idx}`}
                     role="option"
+                    tabIndex={-1}
                     aria-selected={isActive}
                     aria-disabled={alreadyAdded}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => {
+                      if (!alreadyAdded) {
+                        handleChoose(item);
+                      }
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm transition-colors ${
+                      alreadyAdded
+                        ? "cursor-not-allowed bg-paper/70 text-muted"
+                        : isActive
+                          ? "cursor-pointer bg-accent-soft text-ink"
+                          : "cursor-pointer bg-surface text-ink hover:bg-paper"
+                    }`}
                   >
-                    <button
-                      type="button"
-                      disabled={alreadyAdded}
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      onClick={() => handleChoose(item)}
-                      className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm transition-colors ${
-                        alreadyAdded
-                          ? "cursor-not-allowed bg-paper/70 text-muted"
-                          : isActive
-                            ? "bg-accent-soft text-ink"
-                            : "bg-surface text-ink hover:bg-paper"
-                      }`}
-                    >
-                      <span className="min-w-0">
-                        <span className="font-medium">{item.name}</span>
-                        {item.subtitle && (
-                          <span className="ml-2 text-xs text-muted">
-                            {item.subtitle}
-                          </span>
-                        )}
-                      </span>
-                      <span className="flex shrink-0 items-center gap-2 text-xs text-muted tabular-nums">
-                        {alreadyAdded ? (
-                          <span className="text-accent">{t.addedBadge}</span>
-                        ) : isBr ? (
-                          <span>ANVISA</span>
-                        ) : (
-                          <span>RxCUI {item.rxcui}</span>
-                        )}
-                      </span>
-                    </button>
+                    <span className="min-w-0">
+                      <span className="font-medium">{item.name}</span>
+                      {item.subtitle && (
+                        <span className="ml-2 text-xs text-muted">
+                          {item.subtitle}
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2 text-xs text-muted tabular-nums">
+                      {alreadyAdded ? (
+                        <span className="text-accent">{t.addedBadge}</span>
+                      ) : isBr ? (
+                        <span>ANVISA</span>
+                      ) : (
+                        <span>RxCUI {item.rxcui}</span>
+                      )}
+                    </span>
                   </li>
                 );
               })}

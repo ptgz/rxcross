@@ -151,16 +151,27 @@ function isComboGenericName(genericName: string): boolean {
   return /[,/;+]|\s+and\s+/i.test(genericName);
 }
 
+function splitIngredients(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/\s*(?:[,/;+]|\s+and\s+)\s*/i)
+        .map((part) => sanitizeFdaQueryValue(stripSaltSuffix(part)))
+        .filter((part) => part.length >= 2)
+    )
+  );
+}
+
 function scoreLabelSpecificity(
   result: OpenFdaLabelResult,
   context?: LabelMatchContext
 ): {
-  rxcuiMatch: number;
   exactSingleGenericMatch: number;
   singleIngredient: number;
+  rxcuiMatch: number;
 } {
   if (!context) {
-    return { rxcuiMatch: 0, exactSingleGenericMatch: 0, singleIngredient: 0 };
+    return { exactSingleGenericMatch: 0, singleIngredient: 0, rxcuiMatch: 0 };
   }
 
   const rxcuis = result.openfda?.rxcui ?? [];
@@ -188,8 +199,21 @@ function scoreLabelSpecificity(
       }
     }
   } else {
+    const targetIngredientKey = context.targetNames
+      .filter((n) => isComboGenericName(n))
+      .map((n) => splitIngredients(n).sort().join(" + "))
+      .find(Boolean);
+
     for (const g of generics) {
       if (context.targetNames.includes(g)) {
+        exactSingleGenericMatch = 1;
+        break;
+      }
+      if (
+        targetIngredientKey &&
+        isComboGenericName(g) &&
+        splitIngredients(g).sort().join(" + ") === targetIngredientKey
+      ) {
         exactSingleGenericMatch = 1;
         break;
       }
@@ -201,7 +225,7 @@ function scoreLabelSpecificity(
       ? 1
       : 0;
 
-  return { rxcuiMatch, exactSingleGenericMatch, singleIngredient };
+  return { exactSingleGenericMatch, singleIngredient, rxcuiMatch };
 }
 
 function selectBestOpenFdaResult(
@@ -211,7 +235,7 @@ function selectBestOpenFdaResult(
   if (!Array.isArray(results) || results.length === 0) return null;
 
   let best: OpenFdaLabelResult | null = null;
-  let bestSpec = { rxcuiMatch: -1, exactSingleGenericMatch: -1, singleIngredient: -1 };
+  let bestSpec = { exactSingleGenericMatch: -1, singleIngredient: -1, rxcuiMatch: -1 };
   let bestScore = { searchableCount: -1, hasInteractions: false, totalChars: -1 };
 
   for (const candidate of results) {
@@ -221,15 +245,15 @@ function selectBestOpenFdaResult(
     const spec = scoreLabelSpecificity(candidate, context);
 
     const isBetter =
-      spec.rxcuiMatch > bestSpec.rxcuiMatch ||
-      (spec.rxcuiMatch === bestSpec.rxcuiMatch &&
-        spec.exactSingleGenericMatch > bestSpec.exactSingleGenericMatch) ||
-      (spec.rxcuiMatch === bestSpec.rxcuiMatch &&
-        spec.exactSingleGenericMatch === bestSpec.exactSingleGenericMatch &&
+      spec.exactSingleGenericMatch > bestSpec.exactSingleGenericMatch ||
+      (spec.exactSingleGenericMatch === bestSpec.exactSingleGenericMatch &&
         spec.singleIngredient > bestSpec.singleIngredient) ||
-      (spec.rxcuiMatch === bestSpec.rxcuiMatch &&
-        spec.exactSingleGenericMatch === bestSpec.exactSingleGenericMatch &&
+      (spec.exactSingleGenericMatch === bestSpec.exactSingleGenericMatch &&
         spec.singleIngredient === bestSpec.singleIngredient &&
+        spec.rxcuiMatch > bestSpec.rxcuiMatch) ||
+      (spec.exactSingleGenericMatch === bestSpec.exactSingleGenericMatch &&
+        spec.singleIngredient === bestSpec.singleIngredient &&
+        spec.rxcuiMatch === bestSpec.rxcuiMatch &&
         (score.searchableCount > bestScore.searchableCount ||
           (score.searchableCount === bestScore.searchableCount &&
             score.hasInteractions &&
@@ -302,22 +326,43 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
   const targetNames = Array.from(
     new Set([primaryName, baseIngredient].filter(Boolean))
   );
+  const targetIsMulti = targetNames.some((n) => isComboGenericName(n));
   const matchContext: LabelMatchContext = {
     targetRxcui: cleanRxcui && /^\d+$/.test(cleanRxcui) ? cleanRxcui : undefined,
     targetNames,
   };
 
-  const searchAttempts: string[] = [
-    ...(matchContext.targetRxcui
-      ? [`openfda.rxcui:"${matchContext.targetRxcui}"`]
-      : []),
-    `openfda.generic_name.exact:"${primaryName.toUpperCase()}"`,
-    `openfda.generic_name:"${primaryName}"`,
-  ];
+  const searchAttempts: string[] = targetIsMulti
+    ? [
+        ...(matchContext.targetRxcui
+          ? [`openfda.rxcui:"${matchContext.targetRxcui}"`]
+          : []),
+        `openfda.generic_name.exact:"${primaryName.toUpperCase()}"`,
+        `openfda.generic_name:"${primaryName}"`,
+      ]
+    : [
+        `openfda.generic_name.exact:"${primaryName.toUpperCase()}"`,
+        ...(matchContext.targetRxcui
+          ? [`openfda.rxcui:"${matchContext.targetRxcui}"`]
+          : []),
+        `openfda.generic_name:"${primaryName}"`,
+      ];
 
-  if (primaryName.includes("/")) {
-    const andForm = primaryName.replace(/\s*\/\s*/g, " and ");
-    searchAttempts.push(`openfda.generic_name:"${andForm}"`);
+  if (targetIsMulti) {
+    if (primaryName.includes("/")) {
+      const andForm = primaryName.replace(/\s*\/\s*/g, " and ");
+      searchAttempts.push(`openfda.generic_name:"${andForm}"`);
+    }
+
+    const ingredients = splitIngredients(primaryName).slice(0, 5);
+    if (ingredients.length >= 2) {
+      const andQuery = ingredients
+        .map((ing) => `openfda.generic_name:"${ing}"`)
+        .join(" AND ");
+      if (!searchAttempts.includes(andQuery)) {
+        searchAttempts.push(andQuery);
+      }
+    }
   }
 
   if (baseIngredient && baseIngredient !== primaryName.toLowerCase()) {
@@ -329,6 +374,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
 
   const deadline = Date.now() + TOTAL_FETCH_BUDGET_MS;
   let matchedResult: OpenFdaLabelResult | null = null;
+  let comboFallbackResult: OpenFdaLabelResult | null = null;
   let hadUpstreamError = false;
   let budgetExhausted = false;
 
@@ -361,6 +407,19 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       }
 
       if (result && scoreClinicalSections(result).searchableCount > 0) {
+        if (!targetIsMulti) {
+          const generics = (result.openfda?.generic_name ?? [])
+            .map(normalizeForLabelMatch)
+            .filter(Boolean);
+          const isComboOnly =
+            generics.length > 0 && generics.every((g) => isComboGenericName(g));
+          if (isComboOnly) {
+            if (!comboFallbackResult) {
+              comboFallbackResult = result;
+            }
+            continue;
+          }
+        }
         matchedResult = result;
         break;
       }
@@ -371,6 +430,10 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       "UPSTREAM_ERROR",
       `Unable to retrieve the FDA label for ${drug.name} from openFDA right now.`
     );
+  }
+
+  if (!matchedResult && comboFallbackResult) {
+    matchedResult = comboFallbackResult;
   }
 
   if (!matchedResult) {

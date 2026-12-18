@@ -39,6 +39,18 @@ function sanitizeFilenamePart(value: string): string {
     .trim();
 }
 
+function resolveFullSectionText(
+  sectionTexts: Record<string, string> | undefined,
+  sectionTextKey: string | undefined,
+  fullSectionText: string | undefined,
+  fallbackExcerpt: string
+): string {
+  if (sectionTextKey && sectionTexts?.[sectionTextKey]) {
+    return sectionTexts[sectionTextKey];
+  }
+  return fullSectionText || fallbackExcerpt;
+}
+
 function buildPdfExportTitle(
   drugs: CheckInteractionsResponse["drugs"]
 ): string {
@@ -430,7 +442,12 @@ export function ResultsDossier({
                     <div className="max-h-64 overflow-y-auto rounded-sm border border-border bg-surface px-3 py-2.5 print:max-h-none print:overflow-visible">
                       <p className="font-serif text-[14.5px] leading-[1.65] text-ink/90">
                         <HighlightedExcerpt
-                          text={item.fullSectionText}
+                          text={resolveFullSectionText(
+                            report.sectionTexts,
+                            item.sectionTextKey,
+                            item.fullSectionText,
+                            item.excerpt
+                          )}
                           terms={item.matchedTerms}
                         />
                       </p>
@@ -469,6 +486,43 @@ export function ResultsDossier({
               );
             })}
           </div>
+        </div>
+      );
+    }
+
+    if (match.matchType === "shared_risk") {
+      return (
+        <div
+          key={matchKey}
+          className={`print-card ${idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}`}
+        >
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+            <span className="print-color-exact rounded-xs border border-orange-300/90 bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium text-orange-900">
+              {t.badges.sharedRiskTag}
+            </span>
+            {match.riskCategory && (
+              <span className="rounded-xs border border-border bg-paper px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                {t.sharedRiskCategories[match.riskCategory]}
+              </span>
+            )}
+            <span className="font-semibold text-ink">
+              {match.riskLabel ?? match.primaryMatchedTerm}
+            </span>
+            <span className="rounded-xs border border-border bg-paper px-1.5 py-0.5 text-[11px] font-medium text-muted">
+              {t.sections[match.section] ?? match.sectionLabel}
+            </span>
+          </div>
+
+          <p className="mb-2.5 max-w-[68ch] text-xs leading-relaxed text-orange-950/80">
+            {t.sharedRiskNote}
+          </p>
+
+          <blockquote className="max-w-[68ch] border-l-2 border-orange-300 pl-4 font-serif text-[15px] leading-[1.68] text-ink/90">
+            <HighlightedExcerpt
+              text={match.excerpt}
+              terms={match.matchedTerms}
+            />
+          </blockquote>
         </div>
       );
     }
@@ -553,7 +607,12 @@ export function ResultsDossier({
           <div className="max-h-72 overflow-y-auto rounded-sm border border-border bg-paper/60 px-4 py-3 print:max-h-none print:overflow-visible print:bg-white">
             <p className="max-w-[68ch] font-serif text-[15px] leading-[1.68] text-ink/90">
               <HighlightedExcerpt
-                text={match.fullSectionText}
+                text={resolveFullSectionText(
+                  report.sectionTexts,
+                  match.sectionTextKey,
+                  match.fullSectionText,
+                  match.excerpt
+                )}
                 terms={match.matchedTerms}
               />
             </p>

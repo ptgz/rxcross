@@ -96,7 +96,7 @@ describe("DrugSearchInput", () => {
       await vi.advanceTimersByTimeAsync(260);
     });
 
-    const suggestionBtn = screen.getByRole("button", { name: /Warfarin/i });
+    const suggestionBtn = screen.getByRole("option", { name: /Warfarin/i });
     expect(suggestionBtn).toBeTruthy();
 
     // 2. Trigger second in-flight keystroke fetch whose res.json() stays pending
@@ -197,5 +197,129 @@ describe("DrugSearchInput", () => {
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toBe(translations.us.search.networkError);
     expect(screen.queryByText(/Could not find/i)).toBeNull();
+    // Error banner must not be nested inside role="listbox"
+    expect(alert.closest('[role="listbox"]')).toBeNull();
+  });
+
+  it("aborts an in-flight multi-drug batch when the user edits the input so query is never cleared", async () => {
+    vi.useFakeTimers();
+
+    const deferredMulti = createDeferred<Response>();
+    let multiSignal: AbortSignal | null | undefined;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.includes("q=warfarin&") || url.includes("q=aspirin&")) {
+        multiSignal = init?.signal;
+        return deferredMulti.promise;
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          suggestions: [
+            {
+              rxcui: "5640",
+              name: "Ibuprofen",
+              normalizedName: "ibuprofen",
+              displayLabel: "Ibuprofen",
+            },
+          ],
+        }),
+      } as Response);
+    });
+
+    render(
+      <DrugSearchInput
+        region="us"
+        selectedDrugs={[]}
+        maxDrugs={8}
+        onSelect={vi.fn()}
+        onSelectMany={vi.fn()}
+      />
+    );
+
+    const input = screen.getByRole("combobox") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "warfarin + aspirin" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(multiSignal?.aborted).toBe(false);
+
+    // Edit input while multi batch is still resolving
+    fireEvent.change(input, { target: { value: "ibuprofen" } });
+    expect(multiSignal?.aborted).toBe(true);
+
+    // Resolving the aborted batch must NOT clear the user's new input
+    await act(async () => {
+      deferredMulti.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ suggestions: [] }),
+      } as Response);
+      await Promise.resolve();
+    });
+
+    expect(input.value).toBe("ibuprofen");
+
+    // Autocomplete resumes cleanly for the new input
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260);
+    });
+    expect(screen.getByRole("option", { name: /Ibuprofen/i })).toBeTruthy();
+  });
+
+  it("resets activeIndex on Escape, reopens with ArrowDown, uses 16px text-base, and keeps no nested buttons in options", async () => {
+    vi.useFakeTimers();
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        suggestions: [
+          {
+            rxcui: "11289",
+            name: "Warfarin",
+            normalizedName: "warfarin",
+            displayLabel: "Warfarin",
+          },
+          {
+            rxcui: "5640",
+            name: "Ibuprofen",
+            normalizedName: "ibuprofen",
+            displayLabel: "Ibuprofen",
+          },
+        ],
+      }),
+    } as Response);
+
+    render(
+      <DrugSearchInput
+        region="us"
+        selectedDrugs={[]}
+        maxDrugs={8}
+        onSelect={vi.fn()}
+      />
+    );
+
+    const input = screen.getByRole("combobox");
+    expect(input.className).toContain("text-base");
+
+    fireEvent.change(input, { target: { value: "wa" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260);
+    });
+
+    const option = screen.getByRole("option", { name: /Warfarin/i });
+    expect(option.querySelector("button")).toBeNull();
+    expect(input.getAttribute("aria-activedescendant")).toBeTruthy();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(input.getAttribute("aria-activedescendant")).toBeNull();
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    expect(input.getAttribute("aria-activedescendant")).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Warfarin/i })).toBeTruthy();
   });
 });

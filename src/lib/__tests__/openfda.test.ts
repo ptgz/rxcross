@@ -100,8 +100,8 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     const secondSearch = new URL(String(fetchMock.mock.calls[1]?.[0])).searchParams.get("search");
     const thirdSearch = new URL(String(fetchMock.mock.calls[2]?.[0])).searchParams.get("search");
     const fourthSearch = new URL(String(fetchMock.mock.calls[3]?.[0])).searchParams.get("search");
-    expect(firstSearch).toBe('openfda.rxcui:"855288"');
-    expect(secondSearch).toBe('openfda.generic_name.exact:"WARFARIN SODIUM"');
+    expect(firstSearch).toBe('openfda.generic_name.exact:"WARFARIN SODIUM"');
+    expect(secondSearch).toBe('openfda.rxcui:"855288"');
     expect(thirdSearch).toBe('openfda.generic_name:"warfarin sodium"');
     expect(fourthSearch).toBe('openfda.generic_name:"warfarin"');
     expect(record.found).toBe(true);
@@ -417,5 +417,143 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
 
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("NOT_FOUND");
+  });
+
+  it("ranks plain single-ingredient Acetaminophen ahead of an opioid combo even when the combo carries the RxCUI", async () => {
+    const acetaminophenDrug: SelectedDrug = {
+      rxcui: "161",
+      name: "Acetaminophen",
+      normalizedName: "acetaminophen",
+    };
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              set_id: "combo-with-rxcui",
+              openfda: {
+                generic_name: ["HYDROCODONE BITARTRATE AND ACETAMINOPHEN"],
+                rxcui: ["161"],
+              },
+              boxed_warning: ["WARNING: OPIOID ADDICTION."],
+              drug_interactions: ["CNS depressants interaction."],
+            },
+            {
+              set_id: "plain-no-rxcui",
+              openfda: {
+                generic_name: ["ACETAMINOPHEN"],
+              },
+              warnings: ["Severe liver damage warning."],
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(acetaminophenDrug);
+
+    expect(record.found).toBe(true);
+    expect(record.setId).toBe("plain-no-rxcui");
+    expect(record.hasBoxedWarning).toBe(false);
+    const firstSearch = new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get("search");
+    expect(firstSearch).toBe('openfda.generic_name.exact:"ACETAMINOPHEN"');
+  });
+
+  it("keeps trying remaining attempts if an earlier attempt only returns multi-ingredient combos for a single-ingredient target", async () => {
+    const acetaminophenDrug: SelectedDrug = {
+      rxcui: "161",
+      name: "Acetaminophen",
+      normalizedName: "acetaminophen",
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "combo-only-setid",
+                openfda: {
+                  generic_name: ["HYDROCODONE BITARTRATE AND ACETAMINOPHEN"],
+                  rxcui: ["161"],
+                },
+                boxed_warning: ["WARNING: OPIOID."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "plain-fallback-setid",
+                openfda: {
+                  generic_name: ["ACETAMINOPHEN"],
+                },
+                warnings: ["Liver warning."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(acetaminophenDrug);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(record.found).toBe(true);
+    expect(record.setId).toBe("plain-fallback-setid");
+    expect(record.hasBoxedWarning).toBe(false);
+  });
+
+  it("resolves reversed-order and salted US MIN combos via order-independent Lucene AND fallback", async () => {
+    const minDrug: SelectedDrug = {
+      rxcui: "999999",
+      name: "Hydrochlorothiazide / Losartan",
+      normalizedName: "hydrochlorothiazide / losartan",
+    };
+
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const search = new URL(String(input)).searchParams.get("search") ?? "";
+      if (
+        search ===
+        'openfda.generic_name:"hydrochlorothiazide" AND openfda.generic_name:"losartan"'
+      ) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: "losartan-hctz-setid",
+                  openfda: {
+                    generic_name: ["LOSARTAN POTASSIUM AND HYDROCHLOROTHIAZIDE"],
+                  },
+                  warnings: ["Fetal toxicity."],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(minDrug);
+
+    expect(record.found).toBe(true);
+    expect(record.setId).toBe("losartan-hctz-setid");
+    expect(record.genericNames).toEqual([
+      "LOSARTAN POTASSIUM AND HYDROCHLOROTHIAZIDE",
+    ]);
   });
 });

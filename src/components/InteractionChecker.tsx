@@ -541,7 +541,7 @@ export function InteractionChecker({
                     type="button"
                     onClick={() => handleRemoveDrug(drug.normalizedName)}
                     aria-label={t.removeDrugAriaLabel(drug.name)}
-                    className="ml-0.5 rounded-xs p-0.5 text-muted transition-colors hover:bg-border/60 hover:text-ink print:hidden"
+                    className="ml-0.5 inline-flex h-6 w-6 items-center justify-center rounded-xs text-muted transition-colors hover:bg-border/60 hover:text-ink print:hidden"
                   >
                     <svg
                       aria-hidden="true"

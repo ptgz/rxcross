@@ -95,7 +95,7 @@ describe("share URL helpers", () => {
     );
   });
 
-  it("picks exact, then prefix, then top-ranked drug suggestion", () => {
+  it("picks exact, prefix, or token-overlapping suggestion and rejects unrelated suggestions", () => {
     const suggestions = [
       {
         rxcui: "1",
@@ -113,7 +113,27 @@ describe("share URL helpers", () => {
 
     expect(pickBestDrugSuggestion("warfarin", suggestions)?.rxcui).toBe("11289");
     expect(pickBestDrugSuggestion("warfarin sod", suggestions)?.rxcui).toBe("1");
-    expect(pickBestDrugSuggestion("unknown", suggestions)?.rxcui).toBe("1");
+    expect(pickBestDrugSuggestion("unknown", suggestions)).toBeNull();
+    expect(
+      pickBestDrugSuggestion("paracetamol", [
+        {
+          rxcui: "2",
+          name: "Paramethasone",
+          normalizedName: "paramethasone",
+          displayLabel: "Paramethasone",
+        },
+      ])
+    ).toBeNull();
+    expect(
+      pickBestDrugSuggestion("sulfametoxazol + trimetoprima", [
+        {
+          rxcui: "3",
+          name: "Trimetoprima + Sulfametoxazol",
+          normalizedName: "trimetoprima + sulfametoxazol",
+          displayLabel: "Trimetoprima + Sulfametoxazol",
+        },
+      ])?.rxcui
+    ).toBe("3");
     expect(pickBestDrugSuggestion("warfarin", [])).toBeNull();
   });
 

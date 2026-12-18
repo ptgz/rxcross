@@ -3,8 +3,10 @@ import {
   buildInteractionReport,
   deduplicateDirectMatches,
   extractCrossSensitivityContext,
+  findDirectionalMatches,
   findSharedRiskMatches,
   hasCrossSensitivityCue,
+  isLocallyNegated,
   scoreDirectMatchExcerpt,
 } from "@/lib/interactions";
 import type {
@@ -635,6 +637,218 @@ describe("matching engine", () => {
           (m) => m.matchType === "shared_risk" && m.riskId === "bleeding_risk"
         )
       ).toBe(false);
+    });
+  });
+
+  describe("clinical engine regression guards (cross-sensitivity, negation, Tier 2 slicing, deduplication)", () => {
+    it("does NOT downgrade ACEi+Sacubitril angioedema or broad narrative phrases to cross_sensitivity", () => {
+      const enalapril = makeDrug("Enalapril");
+      const sacubitril = makeDrug("Sacubitril");
+
+      const enalaprilLabel = makeLabel(
+        enalapril,
+        {
+          contraindications: [
+            "Concomitant use of sacubitril with an ACE inhibitor is contraindicated because of an increased risk of angioedema.",
+          ],
+        },
+        { pharmClasses: ["Angiotensin Converting Enzyme Inhibitor"] }
+      );
+      const sacLabel = makeLabel(
+        sacubitril,
+        {
+          contraindications: [
+            "Coadministration with ACE inhibitors is contraindicated due to angioedema risk.",
+          ],
+        },
+        { pharmClasses: ["Neprilysin Inhibitor"] }
+      );
+
+      const report = buildInteractionReport(
+        [enalapril, sacubitril],
+        [enalaprilLabel, sacLabel],
+        "us"
+      );
+
+      expect(report.pairs[0].matchType).toBe("both");
+      expect(
+        report.pairs[0].matches.some((m) => m.matchType === "direct")
+      ).toBe(true);
+      expect(
+        report.pairs[0].matches.some((m) => m.matchType === "class")
+      ).toBe(true);
+      expect(
+        report.pairs[0].matches.every((m) => m.matchType !== "cross_sensitivity")
+      ).toBe(true);
+
+      // Broad non-allergy narrative phrases must not trigger cross-sensitivity
+      for (const phrase of [
+        "Patients with a history of heart failure taking sacubitril require monitoring.",
+        "Dizziness occurred after taking sacubitril with diuretics.",
+        "Renal changes following use of NSAIDs require caution.",
+        "Pacientes com historico de insuficiencia cardiaca usando enalapril.",
+        "Hipotensao apos o uso de sildenafil.",
+        "Tontura depois do uso de nitrato.",
+        "Alteracao apos a administracao de varfarina.",
+      ]) {
+        expect(hasCrossSensitivityCue(phrase)).toBe(false);
+      }
+
+      // PT-BR concomitant guard
+      expect(
+        hasCrossSensitivityCue(
+          "Uso concomitante com sacubitril e contraindicado pelo risco de angioedema."
+        )
+      ).toBe(false);
+    });
+
+    it("does NOT negate prohibition directives while catching explicit pre- and post-match absence phrases", () => {
+      const ptProhibition =
+        "nao deve ser usado em pacientes com prolongamento do intervalo qt";
+      const ptIdx = ptProhibition.indexOf("prolongamento do intervalo qt");
+      expect(
+        isLocallyNegated(
+          ptProhibition,
+          ptIdx,
+          ptIdx + "prolongamento do intervalo qt".length
+        )
+      ).toBe(false);
+
+      for (const text of [
+        "do not use in patients with qt prolongation",
+        "should not be used in patients with qt prolongation",
+        "do not administer to patients with qt prolongation",
+        "should not be given with qt prolongation",
+        "nao administrar em pacientes com prolongamento do intervalo qt",
+        "nao utilizar em casos de prolongamento do intervalo qt",
+      ]) {
+        const term = text.includes("prolongamento")
+          ? "prolongamento do intervalo qt"
+          : "qt prolongation";
+        const idx = text.indexOf(term);
+        expect(isLocallyNegated(text, idx, idx + term.length)).toBe(false);
+      }
+
+      for (const text of [
+        "qt prolongation was not observed in clinical studies",
+        "no clinically relevant qt prolongation was reported",
+        "drug does not significantly prolong qt prolongation",
+        "prolongamento do intervalo qt nao foi observado nos estudos",
+        "nao e esperado prolongamento do intervalo qt",
+        "sem evidencia de prolongamento do intervalo qt",
+      ]) {
+        const term = text.includes("prolongamento")
+          ? "prolongamento do intervalo qt"
+          : "qt prolongation";
+        const idx = text.indexOf(term);
+        expect(isLocallyNegated(text, idx, idx + term.length)).toBe(true);
+      }
+
+      // End-to-end check: prohibition directive fires QT shared risk; post-match negation suppresses it
+      const drugA = makeDrug("DrogaA");
+      const drugB = makeDrug("DrogaB");
+      const labelProhibition = makeLabel(drugA, {
+        contraindications: [
+          "Não deve ser usado em pacientes com prolongamento do intervalo QT.",
+        ],
+      });
+      const labelRisk = makeLabel(drugB, {
+        warnings: ["Pode causar prolongamento do intervalo QT."],
+      });
+      expect(
+        findSharedRiskMatches(
+          drugA,
+          labelProhibition,
+          drugB,
+          labelRisk,
+          [],
+          "br"
+        ).some((m) => m.riskId === "qt_prolongation")
+      ).toBe(true);
+
+      const labelNegatedPost = makeLabel(drugA, {
+        warnings: ["QT prolongation was not observed at therapeutic doses."],
+      });
+      const labelRiskEn = makeLabel(drugB, {
+        warnings: ["May cause QT prolongation."],
+      });
+      expect(
+        findSharedRiskMatches(
+          drugA,
+          labelNegatedPost,
+          drugB,
+          labelRiskEn,
+          [],
+          "us"
+        ).some((m) => m.riskId === "qt_prolongation")
+      ).toBe(false);
+    });
+
+    it("prioritizes class boxed_warning and contraindications ahead of repetitive drug_interactions prose", () => {
+      const drugA = makeDrug("DrugA");
+      const nsaid = makeDrug("Ibuprofen");
+      const padding = "Routine dosing adjustments may apply in general practice. ".repeat(8);
+
+      const labelA = makeLabel(drugA, {
+        drug_interactions: [
+          `NSAIDs may be discussed in clinical pharmacology.${padding}NSAIDs were studied in healthy volunteers.${padding}NSAIDs are mentioned again in table notes.`,
+        ],
+        contraindications: [
+          "Contraindicated with concomitant NSAIDs due to severe gastrointestinal bleeding risk.",
+        ],
+        boxed_warning: [
+          "BOXED WARNING: Avoid concomitant use with NSAIDs.",
+        ],
+      });
+      const labelNsaid = makeLabel(
+        nsaid,
+        {},
+        { pharmClasses: ["Nonsteroidal Anti-inflammatory Drug"] }
+      );
+
+      const matches = findDirectionalMatches(
+        drugA,
+        labelA,
+        nsaid,
+        labelNsaid,
+        "us"
+      );
+      const classMatches = matches.filter((m) => m.matchType === "class");
+
+      expect(classMatches.length).toBeLessThanOrEqual(3);
+      expect(classMatches[0]?.section).toBe("boxed_warning");
+      expect(classMatches[1]?.section).toBe("contraindications");
+    });
+
+    it("deduplicates fullSectionText into report.sectionTexts and omits redundant top-level shared_risk fullSectionText", () => {
+      const esc = makeDrug("Escitalopram");
+      const azi = makeDrug("Azithromycin");
+      const longWarning =
+        "QT prolongation and torsades de pointes risk. ".repeat(40);
+
+      const report = buildInteractionReport(
+        [esc, azi],
+        [
+          makeLabel(esc, { warnings: [longWarning] }),
+          makeLabel(azi, { warnings: [longWarning] }),
+        ],
+        "us"
+      );
+
+      const sharedMatch = report.pairs[0].matches.find(
+        (m) => m.matchType === "shared_risk"
+      );
+      expect(sharedMatch).toBeDefined();
+      expect(sharedMatch?.fullSectionText).toBeUndefined();
+      expect(sharedMatch?.sharedRiskEvidence?.drugA.fullSectionText).toBeUndefined();
+      expect(sharedMatch?.sharedRiskEvidence?.drugB.fullSectionText).toBeUndefined();
+      const keyA = sharedMatch?.sharedRiskEvidence?.drugA.sectionTextKey;
+      const keyB = sharedMatch?.sharedRiskEvidence?.drugB.sectionTextKey;
+      expect(keyA).toBeTruthy();
+      expect(keyB).toBeTruthy();
+      expect(report.sectionTexts?.[keyA!]).toContain("QT prolongation");
+      expect(report.sectionTexts?.[keyB!]).toContain("QT prolongation");
+      expect(Object.keys(report.sectionTexts ?? {})).toHaveLength(2);
     });
   });
 });

@@ -73,6 +73,8 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -93,11 +95,15 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
 
     const record = await fetchOpenFdaLabel(warfarinSodiumDrug);
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     const firstSearch = new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get("search");
     const secondSearch = new URL(String(fetchMock.mock.calls[1]?.[0])).searchParams.get("search");
-    expect(firstSearch).toBe('openfda.generic_name:"warfarin sodium"');
-    expect(secondSearch).toBe('openfda.generic_name:"warfarin"');
+    const thirdSearch = new URL(String(fetchMock.mock.calls[2]?.[0])).searchParams.get("search");
+    const fourthSearch = new URL(String(fetchMock.mock.calls[3]?.[0])).searchParams.get("search");
+    expect(firstSearch).toBe('openfda.rxcui:"855288"');
+    expect(secondSearch).toBe('openfda.generic_name.exact:"WARFARIN SODIUM"');
+    expect(thirdSearch).toBe('openfda.generic_name:"warfarin sodium"');
+    expect(fourthSearch).toBe('openfda.generic_name:"warfarin"');
     expect(record.found).toBe(true);
     expect(record.setId).toBe("salt-fallback-id");
   });
@@ -112,7 +118,7 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
 
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("NOT_FOUND");
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
   it("returns RATE_LIMITED immediately on HTTP 429", async () => {
@@ -169,7 +175,7 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
 
     const record = await fetchOpenFdaLabel(warfarinDrug);
 
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("UPSTREAM_ERROR");
   });
@@ -238,7 +244,7 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     });
 
     expect(fetchMock).toHaveBeenCalled();
-    const calledUrl = String(fetchMock.mock.calls[0]?.[0]);
+    const calledUrl = String(fetchMock.mock.calls[2]?.[0]);
     expect(calledUrl).toContain(
       `search=${encodeURIComponent('openfda.generic_name:"vitamin b12 & folate + zinc"')}`
     );

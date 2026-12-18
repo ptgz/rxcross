@@ -115,8 +115,9 @@ src/
     │   ├── rate-limit.test.ts              # Unit tests for in-memory per-IP rate limiter
     │   ├── region.test.ts                  # Unit tests for geo/Accept-Language region resolution
     │   ├── rxnorm.test.ts                  # Unit tests for RxNorm IN/MIN filtering & fan-out cap
-    │   ├── share-url.test.ts               # Unit tests for shareable URL & multi-drug query parsing
-    │   └── therapeutic-duplication.test.ts # Unit tests for same-class/ingredient duplication alerts
+    │   ├── share-url.test.ts               # Unit tests for shareable URL, suggestion matching & multi-drug parsing
+    │   ├── therapeutic-duplication.test.ts # Unit tests for same-class/ingredient duplication alerts
+    │   └── url.test.ts                     # Unit tests for external URL scheme sanitization
     ├── drug-aliases.ts            # Cross-region EN↔PT alias map and orthography heuristics
     ├── i18n.ts                    # Bilingual EN / PT-BR UI copy dictionary
     ├── interactions.ts            # Multi-tier cross-check engine, dedup & excerpt extraction

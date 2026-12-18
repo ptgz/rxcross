@@ -29,6 +29,15 @@ describe("drug-aliases", () => {
       expect(translateDrugName("dipirona sódica", "us")).toBe("dipyrone");
       expect(translateDrugName("dipyrone sodium", "br")).toBe("dipirona");
     });
+
+    it("strips Portuguese leading salt prefixes during BR -> US resolution", () => {
+      expect(translateDrugName("Cloridrato de Fluoxetina", "us")).toBe("fluoxetine");
+      expect(translateDrugName("Maleato de Enalapril", "us")).toBe("enalapril");
+      expect(translateDrugName("Besilato de Anlodipino", "us")).toBe("anlodipino");
+      expect(getDrugSearchCandidates("Cloridrato de Fluoxetina", "us")[0]).toBe(
+        "fluoxetine"
+      );
+    });
   });
 
   describe("candidate ordering and original-name preservation", () => {

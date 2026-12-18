@@ -36,6 +36,7 @@ export function RxCrossWorkspace({
     useState<RegionFallbackHandoff | null>(null);
   const [activeDrugs, setActiveDrugs] = useState<SelectedDrug[]>([]);
   const [isSwitchingRegion, setIsSwitchingRegion] = useState(false);
+  const [popstateVersion, setPopstateVersion] = useState(0);
   const [regionSwitchError, setRegionSwitchError] = useState<string | null>(
     null
   );
@@ -68,7 +69,12 @@ export function RxCrossWorkspace({
 
   useEffect(() => {
     const handlePopState = () => {
+      regionSwitchAbortRef.current?.abort();
+      regionSwitchAbortRef.current = null;
+      setIsSwitchingRegion(false);
+      setRegionSwitchError(null);
       setPendingHandoff(null);
+      setPopstateVersion((prev) => prev + 1);
     };
     window.addEventListener("popstate", handlePopState);
     return () => {
@@ -195,9 +201,9 @@ export function RxCrossWorkspace({
           </p>
         </div>
 
-        {/* Keyed by region so switching US <-> BR cleanly resets or hands off translated drugs */}
+        {/* Keyed by region + popstateVersion so switching US <-> BR or Back/Forward cleanly resets or hands off translated drugs */}
         <InteractionChecker
-          key={region}
+          key={`${region}-${popstateVersion}`}
           region={region}
           initialHandoff={pendingHandoff}
           onHandoffConsumed={clearPendingHandoff}

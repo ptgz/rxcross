@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { translations, type TranslationDictionary } from "@/lib/i18n";
 import { buildShareUrl } from "@/lib/share-url";
 import { sanitizeExternalUrl } from "@/lib/url";
@@ -158,6 +159,7 @@ export function ResultsDossier({
     Record<string, boolean>
   >({});
   const [activeFilter, setActiveFilter] = useState<TierFilter>("all");
+  const [isPrinting, setIsPrinting] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const printRestoreCleanupRef = useRef<(() => void) | null>(null);
@@ -220,18 +222,29 @@ export function ResultsDossier({
       ).length,
     },
   ];
+  const effectiveFilter: TierFilter = isPrinting ? "all" : activeFilter;
   const visibleFilterOptions = filterOptions.filter(
     (opt) => opt.id === "all" || opt.count > 0
   );
   const filteredPairs =
-    activeFilter === "all"
+    effectiveFilter === "all"
       ? report.pairs
       : report.pairs.filter((pair) =>
-          pair.matches.some((m) => m.matchType === activeFilter)
+          pair.matches.some((m) => m.matchType === effectiveFilter)
         );
 
   useEffect(() => {
+    const handleBeforePrint = () => {
+      setIsPrinting(true);
+    };
+    const handleAfterPrint = () => {
+      setIsPrinting(false);
+    };
+    window.addEventListener("beforeprint", handleBeforePrint);
+    window.addEventListener("afterprint", handleAfterPrint);
     return () => {
+      window.removeEventListener("beforeprint", handleBeforePrint);
+      window.removeEventListener("afterprint", handleAfterPrint);
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current);
       }
@@ -262,6 +275,7 @@ export function ResultsDossier({
         fallbackTimer = null;
       }
       document.title = previousTitle;
+      setIsPrinting(false);
       if (printRestoreCleanupRef.current === restoreTitle) {
         printRestoreCleanupRef.current = null;
       }
@@ -270,6 +284,10 @@ export function ResultsDossier({
     window.addEventListener("afterprint", restoreTitle, { once: true });
     fallbackTimer = setTimeout(restoreTitle, 60_000);
     printRestoreCleanupRef.current = restoreTitle;
+
+    flushSync(() => {
+      setIsPrinting(true);
+    });
 
     try {
       window.print();
@@ -874,7 +892,7 @@ export function ResultsDossier({
 
         <div className="space-y-5">
           {filteredPairs.length === 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-paper/60 px-5 py-4 text-sm text-muted">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-paper/60 px-5 py-4 text-sm text-muted print:hidden">
               <p>{t.filters.emptyMessage}</p>
               <button
                 type="button"
@@ -887,9 +905,9 @@ export function ResultsDossier({
           ) : (
             filteredPairs.map((pair) => {
               const visibleMatches =
-                activeFilter === "all"
+                effectiveFilter === "all"
                   ? pair.matches
-                  : pair.matches.filter((m) => m.matchType === activeFilter);
+                  : pair.matches.filter((m) => m.matchType === effectiveFilter);
 
               return (
                 <article

@@ -199,4 +199,39 @@ describe("ResultsDossier", () => {
     expect(screen.getByText(/Concomitant use of/i)).toBeTruthy();
     expect(screen.getByText(/Both labels warn about/i)).toBeTruthy();
   });
+
+  it("renders all pairs and matches during PDF export even when a tier filter is active, then restores the filter on afterprint", () => {
+    const originalPrint = window.print;
+    const printSpy = vi.fn(() => {
+      // During window.print(), all 2 articles must be rendered regardless of activeFilter
+      expect(screen.getAllByRole("article")).toHaveLength(2);
+      expect(screen.getByText(/Both labels warn about/i)).toBeTruthy();
+    });
+    Object.defineProperty(window, "print", {
+      value: printSpy,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      render(<ResultsDossier report={makeTierFilterFixture()} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /^Direct \(1\)/i }));
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+      expect(screen.queryByText(/Both labels warn about/i)).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: /Export PDF/i }));
+      expect(printSpy).toHaveBeenCalledTimes(1);
+
+      fireEvent(window, new Event("afterprint"));
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+      expect(screen.queryByText(/Both labels warn about/i)).toBeNull();
+    } finally {
+      Object.defineProperty(window, "print", {
+        value: originalPrint,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
 });

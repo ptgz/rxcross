@@ -166,17 +166,17 @@ describe("InteractionChecker", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("clears a stale dossier and aborts in-flight checks when adding a new drug", async () => {
+  it("aborts an in-flight POST /api/check when adding a new drug and never renders the stale dossier", async () => {
     vi.useFakeTimers();
 
-    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const deferredCheck = createDeferred<Response>();
+    let capturedSignal: AbortSignal | null | undefined;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = String(input);
       if (url === "/api/check") {
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: async () => makeReportFixture(),
-        } as Response);
+        capturedSignal = init?.signal;
+        return deferredCheck.promise;
       }
       if (url.startsWith("/api/drugs?")) {
         return Promise.resolve({
@@ -199,14 +199,12 @@ describe("InteractionChecker", () => {
 
     render(<InteractionChecker region="us" />);
 
-    await act(async () => {
-      fireEvent.click(
-        screen.getByRole("button", { name: /Warfarin \+ Ibuprofen/i })
-      );
-      await Promise.resolve();
-    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Warfarin \+ Ibuprofen/i })
+    );
 
-    expect(screen.getByText("Cross-reference dossier")).toBeTruthy();
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal?.aborted).toBe(false);
 
     const input = screen.getByRole("combobox");
     fireEvent.change(input, { target: { value: "aspirin" } });
@@ -215,6 +213,17 @@ describe("InteractionChecker", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Aspirin/i }));
+
+    expect(capturedSignal?.aborted).toBe(true);
+
+    await act(async () => {
+      deferredCheck.resolve({
+        ok: true,
+        status: 200,
+        json: async () => makeReportFixture(),
+      } as Response);
+      await Promise.resolve();
+    });
 
     expect(screen.queryByText("Cross-reference dossier")).toBeNull();
     expect(

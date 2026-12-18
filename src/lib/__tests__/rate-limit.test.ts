@@ -90,5 +90,23 @@ describe("rate-limit", () => {
         retryAfterSeconds: 0,
       });
     });
+
+    it("prunes expired entries and evicts the oldest active key when maxEntries is reached", () => {
+      const limiter = createRateLimiter({ limit: 1, windowMs: 10_000, maxEntries: 2 });
+      const t0 = 1_000_000;
+
+      expect(limiter.check("ip-1", t0).allowed).toBe(true);
+      expect(limiter.check("ip-2", t0 + 1_000).allowed).toBe(true);
+
+      // Adding a 3rd active IP at t0+2s evicts oldest ("ip-1")
+      expect(limiter.check("ip-3", t0 + 2_000).allowed).toBe(true);
+      // "ip-1" was evicted so its quota is fresh again; "ip-2" is now evicted
+      expect(limiter.check("ip-1", t0 + 2_000).allowed).toBe(true);
+      // "ip-3" is still tracked and blocked
+      expect(limiter.check("ip-3", t0 + 2_000).allowed).toBe(false);
+
+      // After window expires, lazy pruning clears old entries
+      expect(limiter.check("ip-3", t0 + 20_000).allowed).toBe(true);
+    });
   });
 });

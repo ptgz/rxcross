@@ -102,7 +102,6 @@ export interface TranslationDictionary {
     directMatchLabelMentioning: string;
     classMatchLabelMentions: string;
     classMatchClassOf: (targetDrugName: string, matchedClass?: string) => string;
-    sectionPrefix: string;
     sections: Record<LabelSectionKey, string>;
     showFullSection: string;
     collapseSection: string;
@@ -265,7 +264,6 @@ export const translations: Record<Region, TranslationDictionary> = {
       classMatchLabelMentions: "label mentions",
       classMatchClassOf: (targetDrugName, matchedClass) =>
         `(class of ${targetDrugName}${matchedClass ? `: ${matchedClass}` : ""})`,
-      sectionPrefix: "Section:",
       sections: {
         drug_interactions: "Drug Interactions",
         contraindications: "Contraindications",
@@ -446,7 +444,6 @@ export const translations: Record<Region, TranslationDictionary> = {
       classMatchLabelMentions: "menciona",
       classMatchClassOf: (targetDrugName, matchedClass) =>
         `(classe de ${targetDrugName}${matchedClass ? `: ${matchedClass}` : ""})`,
-      sectionPrefix: "Seção:",
       sections: {
         drug_interactions: "Interações Medicamentosas",
         contraindications: "Contraindicações",

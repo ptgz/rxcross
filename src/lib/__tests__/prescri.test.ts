@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildInteractionReport } from "@/lib/interactions";
-import { fetchPrescriBula } from "@/lib/prescri";
+import { fetchPrescriBula, PrescriApiError, searchPrescriDrugs } from "@/lib/prescri";
 import type { SelectedDrug } from "@/lib/types";
 
 const sampleDrug: SelectedDrug = {
@@ -210,5 +210,161 @@ describe("prescri client (fetchPrescriBula)", () => {
     );
     expect(report.pairs[0].status).toBe("incomplete_data");
     expect(report.pairs[0].missingLabels).toEqual(["Varfarina"]);
+  });
+
+  it("returns found: false (NOT_FOUND) when only adverse_reactions is populated", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          dados: {
+            principio: { nome: "Varfarina" },
+            secoes: [{ codigo: "reacoes_adversas", conteudo: "Náusea e cefaleia." }],
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchPrescriBula(sampleDrug);
+
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("NOT_FOUND");
+  });
+
+  it("ignores top-level tarja metadata and storage headings, classifies numeric codigo via titulo, and decodes Portuguese HTML entities", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          dados: {
+            principio: { nome: "Varfarina" },
+            tarja: "Sem tarja",
+            secoes: [
+              {
+                codigo: "5",
+                titulo: "Cuidados de armazenamento",
+                conteudo: "Conservar em temperatura ambiente.",
+              },
+              {
+                codigo: "4",
+                titulo: "O que devo saber antes de usar este medicamento",
+                conteudo:
+                  "<p>Aten&ccedil;&atilde;o: risco de rea&ccedil;&atilde;o com &#225;lcool e a&ccedil;&#xFA;car &oacute;bvio.</p>",
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchPrescriBula(sampleDrug);
+
+    expect(record.found).toBe(true);
+    expect(record.hasBoxedWarning).toBe(false);
+    expect(record.boxedWarningText).toBeNull();
+    expect(record.sections.warnings).toEqual([
+      "Atenção: risco de reação com álcool e açúcar óbvio.",
+    ]);
+  });
+});
+
+describe("prescri client (searchPrescriDrugs)", () => {
+  const originalApiKey = process.env.PRESCRI_API_KEY;
+
+  beforeEach(() => {
+    process.env.PRESCRI_API_KEY = "test-prescri-key";
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    if (originalApiKey === undefined) {
+      delete process.env.PRESCRI_API_KEY;
+    } else {
+      process.env.PRESCRI_API_KEY = originalApiKey;
+    }
+  });
+
+  it("returns [] for queries shorter than 3 characters without calling fetch", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await searchPrescriDrugs("di")).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("throws PrescriApiError MISSING_API_KEY when PRESCRI_API_KEY is unset", async () => {
+    delete process.env.PRESCRI_API_KEY;
+
+    await expect(searchPrescriDrugs("dipirona")).rejects.toMatchObject({
+      name: "PrescriApiError",
+      code: "MISSING_API_KEY",
+      statusCode: 503,
+    });
+  });
+
+  it("maps HTTP 429 and 401/403 to PrescriApiError", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(new Response(null, { status: 429 }))
+    );
+    await expect(searchPrescriDrugs("dipirona")).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+      statusCode: 429,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }))
+    );
+    await expect(searchPrescriDrugs("dipirona")).rejects.toBeInstanceOf(
+      PrescriApiError
+    );
+  });
+
+  it("parses, deduplicates, and ranks BR drug suggestions with commercial brand hints", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          resultados: [
+            {
+              tipo: "medicamento",
+              titulo: "Novalgina 500mg",
+              principio_ativo: "Dipirona Monoidratada",
+              slug: "novalgina",
+            },
+            {
+              tipo: "principio_ativo",
+              titulo: "Dipirona",
+              slug: "dipirona",
+            },
+            {
+              tipo: "principio_ativo",
+              titulo: "Dipirona",
+              slug: "dipirona-dup",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const suggestions = await searchPrescriDrugs("dipirona");
+
+    expect(suggestions).toHaveLength(2);
+    expect(suggestions[0]).toMatchObject({
+      name: "Dipirona",
+      normalizedName: "dipirona",
+      slug: "dipirona",
+      termType: "IN",
+    });
+    expect(suggestions[1]).toMatchObject({
+      name: "Dipirona Monoidratada",
+      slug: "novalgina",
+      subtitle: "Novalgina",
+    });
   });
 });

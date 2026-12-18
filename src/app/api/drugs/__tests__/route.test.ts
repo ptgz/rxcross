@@ -21,6 +21,7 @@ function createDrugsRequest(queryString: string, ip?: string): NextRequest {
 describe("GET /api/drugs", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -122,5 +123,50 @@ describe("GET /api/drugs", () => {
     expect(limitedRes.headers.get("Cache-Control")).toBe("no-store");
     expect(limitedRes.headers.get("X-RateLimit-Remaining")).toBe("0");
     expect(Number(limitedRes.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
+  });
+
+  it("handles BR region: 200 suggestions, 503 MISSING_API_KEY, and 429 RATE_LIMITED", async () => {
+    vi.stubEnv("PRESCRI_API_KEY", "");
+    const missingRes = await GET(createDrugsRequest("q=dipirona&region=br"));
+    const missingData = (await missingRes.json()) as { code?: string };
+    expect(missingRes.status).toBe(503);
+    expect(missingData.code).toBe("MISSING_API_KEY");
+    expect(missingRes.headers.get("Cache-Control")).toBe("no-store");
+
+    vi.stubEnv("PRESCRI_API_KEY", "test-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            resultados: [
+              { tipo: "principio_ativo", titulo: "Dipirona", slug: "dipirona" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+    );
+    const okRes = await GET(createDrugsRequest("q=dipirona&region=br"));
+    const okData = (await okRes.json()) as {
+      region: string;
+      suggestions: Array<{ name: string; slug?: string }>;
+    };
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("Cache-Control")).toContain("s-maxage=86400");
+    expect(okData.region).toBe("br");
+    expect(okData.suggestions[0]).toMatchObject({
+      name: "Dipirona",
+      slug: "dipirona",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(new Response(null, { status: 429 }))
+    );
+    const rateRes = await GET(createDrugsRequest("q=dipirona&region=br"));
+    const rateData = (await rateRes.json()) as { code?: string };
+    expect(rateRes.status).toBe(429);
+    expect(rateData.code).toBe("RATE_LIMITED");
   });
 });

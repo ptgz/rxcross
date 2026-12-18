@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { parseMultiDrugQuery } from "@/lib/share-url";
+import {
+  buildShareUrl,
+  isSameSelectedDrug,
+  parseMultiDrugQuery,
+  parseShareDrugsParam,
+  pickBestDrugSuggestion,
+} from "@/lib/share-url";
 
 describe("parseMultiDrugQuery", () => {
   it("parses '+' separated drugs", () => {
@@ -51,5 +57,90 @@ describe("parseMultiDrugQuery", () => {
 
     const nineTerms = "D1, D2, D3, D4, D5, D6, D7, D8, D9";
     expect(parseMultiDrugQuery(nineTerms)).toEqual([]);
+  });
+});
+
+describe("share URL helpers", () => {
+  it("parses and deduplicates ?drugs= query parameters up to 8 terms", () => {
+    expect(
+      parseShareDrugsParam("?region=br&drugs=Dipirona,dipirona,%20Ibuprofeno%20,Paracetamol")
+    ).toEqual(["Dipirona", "Ibuprofeno", "Paracetamol"]);
+
+    expect(
+      parseShareDrugsParam("?drugs=d1,d2,d3,d4,d5,d6,d7,d8,d9")
+    ).toHaveLength(8);
+  });
+
+  it("builds canonical shareable URLs using slug in BR mode and normalizedName in US mode", () => {
+    const urlUs = buildShareUrl(
+      "us",
+      [
+        { name: "Warfarin", normalizedName: "warfarin" },
+        { name: "Ibuprofen", normalizedName: "ibuprofen" },
+      ],
+      "https://rxcross.ptgz.dev/"
+    );
+    expect(urlUs).toBe("https://rxcross.ptgz.dev/?region=us&drugs=warfarin,ibuprofen");
+
+    const urlBr = buildShareUrl(
+      "br",
+      [
+        { name: "Dipirona", normalizedName: "dipirona", slug: "dipirona-sodica" },
+        { name: "Ibuprofeno", normalizedName: "ibuprofeno", slug: "ibuprofeno" },
+      ],
+      "https://rxcross.ptgz.dev/"
+    );
+    expect(urlBr).toBe(
+      "https://rxcross.ptgz.dev/?region=br&drugs=dipirona-sodica,ibuprofeno"
+    );
+  });
+
+  it("picks exact, then prefix, then top-ranked drug suggestion", () => {
+    const suggestions = [
+      {
+        rxcui: "1",
+        name: "Warfarin Sodium",
+        normalizedName: "warfarin sodium",
+        displayLabel: "Warfarin Sodium",
+      },
+      {
+        rxcui: "11289",
+        name: "Warfarin",
+        normalizedName: "warfarin",
+        displayLabel: "Warfarin",
+      },
+    ];
+
+    expect(pickBestDrugSuggestion("warfarin", suggestions)?.rxcui).toBe("11289");
+    expect(pickBestDrugSuggestion("warfarin sod", suggestions)?.rxcui).toBe("1");
+    expect(pickBestDrugSuggestion("unknown", suggestions)?.rxcui).toBe("1");
+    expect(pickBestDrugSuggestion("warfarin", [])).toBeNull();
+  });
+
+  it("detects duplicate selected drugs by normalizedName, rxcui, or slug", () => {
+    expect(
+      isSameSelectedDrug(
+        { normalizedName: "warfarin", rxcui: "11289" },
+        { normalizedName: "WARFARIN", rxcui: "" }
+      )
+    ).toBe(true);
+    expect(
+      isSameSelectedDrug(
+        { normalizedName: "coumadin", rxcui: "11289" },
+        { normalizedName: "warfarin", rxcui: "11289" }
+      )
+    ).toBe(true);
+    expect(
+      isSameSelectedDrug(
+        { normalizedName: "dipirona", rxcui: "", slug: "dipirona" },
+        { normalizedName: "dipirona sodica", rxcui: "", slug: "dipirona" }
+      )
+    ).toBe(true);
+    expect(
+      isSameSelectedDrug(
+        { normalizedName: "warfarin", rxcui: "11289" },
+        { normalizedName: "ibuprofen", rxcui: "5640" }
+      )
+    ).toBe(false);
   });
 });

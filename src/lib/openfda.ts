@@ -101,7 +101,7 @@ function cleanTextArray(values?: string[]): string[] {
 }
 
 function scoreClinicalSections(result: OpenFdaLabelResult): {
-  sectionCount: number;
+  searchableCount: number;
   hasInteractions: boolean;
   totalChars: number;
 } {
@@ -112,21 +112,19 @@ function scoreClinicalSections(result: OpenFdaLabelResult): {
   ];
   const contraindications = cleanTextArray(result.contraindications);
   const boxedWarning = cleanTextArray(result.boxed_warning);
-  const adverseReactions = cleanTextArray(result.adverse_reactions);
 
-  const buckets = [
+  const searchableBuckets = [
     interactions,
     warnings,
     contraindications,
     boxedWarning,
-    adverseReactions,
   ];
-  let sectionCount = 0;
+  let searchableCount = 0;
   let totalChars = 0;
 
-  for (const bucket of buckets) {
+  for (const bucket of searchableBuckets) {
     if (bucket.length > 0) {
-      sectionCount += 1;
+      searchableCount += 1;
       for (const entry of bucket) {
         totalChars += entry.length;
       }
@@ -134,33 +132,115 @@ function scoreClinicalSections(result: OpenFdaLabelResult): {
   }
 
   return {
-    sectionCount,
+    searchableCount,
     hasInteractions: interactions.length > 0,
     totalChars,
   };
 }
 
+interface LabelMatchContext {
+  targetRxcui?: string;
+  targetNames: string[];
+}
+
+function normalizeForLabelMatch(value: string): string {
+  return value.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function isComboGenericName(genericName: string): boolean {
+  return /[,/;+]|\s+and\s+/i.test(genericName);
+}
+
+function scoreLabelSpecificity(
+  result: OpenFdaLabelResult,
+  context?: LabelMatchContext
+): {
+  rxcuiMatch: number;
+  exactSingleGenericMatch: number;
+  singleIngredient: number;
+} {
+  if (!context) {
+    return { rxcuiMatch: 0, exactSingleGenericMatch: 0, singleIngredient: 0 };
+  }
+
+  const rxcuis = result.openfda?.rxcui ?? [];
+  const rxcuiMatch =
+    context.targetRxcui && rxcuis.includes(context.targetRxcui) ? 1 : 0;
+
+  const generics = (result.openfda?.generic_name ?? [])
+    .map(normalizeForLabelMatch)
+    .filter(Boolean);
+
+  const singleGenerics = generics.filter((g) => !isComboGenericName(g));
+  const targetIsMulti = context.targetNames.some((n) => isComboGenericName(n));
+
+  let exactSingleGenericMatch = 0;
+  if (!targetIsMulti) {
+    for (const g of singleGenerics) {
+      const strippedG = stripSaltSuffix(g);
+      if (
+        context.targetNames.some(
+          (t) => g === t || strippedG === t || g === stripSaltSuffix(t)
+        )
+      ) {
+        exactSingleGenericMatch = 1;
+        break;
+      }
+    }
+  } else {
+    for (const g of generics) {
+      if (context.targetNames.includes(g)) {
+        exactSingleGenericMatch = 1;
+        break;
+      }
+    }
+  }
+
+  const singleIngredient =
+    !targetIsMulti && singleGenerics.length > 0 && generics.length === singleGenerics.length
+      ? 1
+      : 0;
+
+  return { rxcuiMatch, exactSingleGenericMatch, singleIngredient };
+}
+
 function selectBestOpenFdaResult(
-  results?: OpenFdaLabelResult[]
+  results?: OpenFdaLabelResult[],
+  context?: LabelMatchContext
 ): OpenFdaLabelResult | null {
   if (!Array.isArray(results) || results.length === 0) return null;
 
   let best: OpenFdaLabelResult | null = null;
-  let bestScore = { sectionCount: -1, hasInteractions: false, totalChars: -1 };
+  let bestSpec = { rxcuiMatch: -1, exactSingleGenericMatch: -1, singleIngredient: -1 };
+  let bestScore = { searchableCount: -1, hasInteractions: false, totalChars: -1 };
 
   for (const candidate of results) {
     const score = scoreClinicalSections(candidate);
+    if (score.searchableCount === 0) continue;
+
+    const spec = scoreLabelSpecificity(candidate, context);
+
     const isBetter =
-      score.sectionCount > bestScore.sectionCount ||
-      (score.sectionCount === bestScore.sectionCount &&
-        score.hasInteractions &&
-        !bestScore.hasInteractions) ||
-      (score.sectionCount === bestScore.sectionCount &&
-        score.hasInteractions === bestScore.hasInteractions &&
-        score.totalChars > bestScore.totalChars);
+      spec.rxcuiMatch > bestSpec.rxcuiMatch ||
+      (spec.rxcuiMatch === bestSpec.rxcuiMatch &&
+        spec.exactSingleGenericMatch > bestSpec.exactSingleGenericMatch) ||
+      (spec.rxcuiMatch === bestSpec.rxcuiMatch &&
+        spec.exactSingleGenericMatch === bestSpec.exactSingleGenericMatch &&
+        spec.singleIngredient > bestSpec.singleIngredient) ||
+      (spec.rxcuiMatch === bestSpec.rxcuiMatch &&
+        spec.exactSingleGenericMatch === bestSpec.exactSingleGenericMatch &&
+        spec.singleIngredient === bestSpec.singleIngredient &&
+        (score.searchableCount > bestScore.searchableCount ||
+          (score.searchableCount === bestScore.searchableCount &&
+            score.hasInteractions &&
+            !bestScore.hasInteractions) ||
+          (score.searchableCount === bestScore.searchableCount &&
+            score.hasInteractions === bestScore.hasInteractions &&
+            score.totalChars > bestScore.totalChars)));
 
     if (isBetter) {
       best = candidate;
+      bestSpec = spec;
       bestScore = score;
     }
   }
@@ -170,7 +250,8 @@ function selectBestOpenFdaResult(
 
 async function queryOpenFda(
   searchExpression: string,
-  timeoutMs: number
+  timeoutMs: number,
+  context?: LabelMatchContext
 ): Promise<{ status: number; result: OpenFdaLabelResult | null }> {
   const url = buildOpenFdaUrl(searchExpression);
   const response = await fetch(url, {
@@ -194,7 +275,7 @@ async function queryOpenFda(
   const data = (await response.json()) as OpenFdaResponse;
   return {
     status: 200,
-    result: selectBestOpenFdaResult(data.results),
+    result: selectBestOpenFdaResult(data.results, context),
   };
 }
 
@@ -217,6 +298,14 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
   }
 
   const baseIngredient = sanitizeFdaQueryValue(stripSaltSuffix(primaryName));
+  const cleanRxcui = drug.rxcui?.trim();
+  const targetNames = Array.from(
+    new Set([primaryName, baseIngredient].filter(Boolean))
+  );
+  const matchContext: LabelMatchContext = {
+    targetRxcui: cleanRxcui && /^\d+$/.test(cleanRxcui) ? cleanRxcui : undefined,
+    targetNames,
+  };
 
   const searchAttempts: string[] = [`openfda.generic_name:"${primaryName}"`];
 
@@ -246,7 +335,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       }
 
       const timeoutMs = Math.min(FETCH_TIMEOUT_MS, remainingMs);
-      const { status, result } = await queryOpenFda(expression, timeoutMs);
+      const { status, result } = await queryOpenFda(expression, timeoutMs, matchContext);
 
       if (status === 429) {
         return buildEmptyLabelRecord(
@@ -265,7 +354,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
         hadUpstreamError = true;
       }
 
-      if (result && scoreClinicalSections(result).sectionCount > 0) {
+      if (result && scoreClinicalSections(result).searchableCount > 0) {
         matchedResult = result;
         break;
       }

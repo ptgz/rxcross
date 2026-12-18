@@ -35,8 +35,9 @@ function assert(condition, message) {
 }
 
 async function fetchJson(path, options = {}) {
-  const url = `${BASE_URL}${path}`;
+  const url = path.startsWith("http") ? path : `${BASE_URL}${path}`;
   const response = await fetch(url, {
+    cache: "no-store",
     ...options,
     headers: {
       Accept: "application/json",
@@ -269,6 +270,75 @@ async function run() {
   let brDrugA = null;
   let brDrugB = null;
 
+  await runStep("Upstream RxNorm schema (no-store)", async () => {
+    const { status, ok, data, url } = await fetchJson(
+      "https://rxnav.nlm.nih.gov/REST/drugs.json?name=warfarin"
+    );
+    assert(
+      ok && status === 200,
+      `RxNorm upstream: expected HTTP 200 from ${url}, got ${status}`
+    );
+    const groups = data?.drugGroup?.conceptGroup;
+    assert(
+      Array.isArray(groups) &&
+        groups.some(
+          (g) =>
+            typeof g?.tty === "string" &&
+            Array.isArray(g?.conceptProperties) &&
+            g.conceptProperties.length > 0
+        ),
+      "RxNorm upstream: missing expected drugGroup.conceptGroup entries"
+    );
+    return `conceptGroups=${groups.length}`;
+  });
+
+  await runStep("Upstream openFDA schema (no-store)", async () => {
+    const apiKey = process.env.OPENFDA_API_KEY?.trim();
+    const keyQuery = apiKey ? `&api_key=${encodeURIComponent(apiKey)}` : "";
+    const { status, ok, data, url } = await fetchJson(
+      `https://api.fda.gov/drug/label.json?search=${encodeURIComponent('openfda.generic_name:"warfarin"')}&limit=1${keyQuery}`
+    );
+    assert(
+      ok && status === 200,
+      `openFDA upstream: expected HTTP 200 from ${url}, got ${status}`
+    );
+    const first = data?.results?.[0];
+    assert(
+      first &&
+        Array.isArray(first.openfda?.generic_name) &&
+        Array.isArray(first.drug_interactions),
+      "openFDA upstream: missing expected results[0].openfda.generic_name or drug_interactions"
+    );
+    return `set_id=${first.set_id ?? "unknown"}`;
+  });
+
+  if (process.env.PRESCRI_API_KEY?.trim()) {
+    await runStep("Upstream Prescri schema (no-store)", async () => {
+      const { status, ok, data, url } = await fetchJson(
+        "https://remedios.prescri.com.br/api/public/v1/busca?q=varfarina&limite=3",
+        {
+          headers: {
+            "x-api-key": process.env.PRESCRI_API_KEY.trim(),
+          },
+        }
+      );
+      assert(
+        ok && status === 200,
+        `Prescri upstream: expected HTTP 200 from ${url}, got ${status}`
+      );
+      const list = Array.isArray(data)
+        ? data
+        : data?.resultados ?? data?.medicamentos ?? data?.bulas ?? data?.data?.resultados ?? data?.data;
+      assert(
+        Array.isArray(list) && list.length > 0,
+        "Prescri upstream: expected non-empty search results"
+      );
+      return `results=${list.length}`;
+    });
+  } else {
+    console.log("SKIP  Upstream Prescri schema (no-store) - PRESCRI_API_KEY not set");
+  }
+
   await runStep("US /api/drugs", async () => {
     const warfarinSuggestions = await checkDrugsEndpoint("warfarin", "us");
     const aspirinSuggestions = await checkDrugsEndpoint("aspirin", "us");
@@ -284,13 +354,17 @@ async function run() {
   });
 
   await runStep("BR /api/drugs", async () => {
-    const varfarinaSuggestions = await checkDrugsEndpoint("varfarina", "br");
-    const losartanaSuggestions = await checkDrugsEndpoint("losartana", "br");
+    const escitalopramSuggestions = await checkDrugsEndpoint("escitalopram", "br");
+    const azitromicinaSuggestions = await checkDrugsEndpoint("azitromicina", "br");
 
-    brDrugA = varfarinaSuggestions[0];
-    brDrugB = losartanaSuggestions[0];
+    brDrugA =
+      escitalopramSuggestions.find((s) => s.normalizedName === "escitalopram") ||
+      escitalopramSuggestions[0];
+    brDrugB =
+      azitromicinaSuggestions.find((s) => s.normalizedName === "azitromicina") ||
+      azitromicinaSuggestions[0];
 
-    return `varfarina=${varfarinaSuggestions.length}, losartana=${losartanaSuggestions.length} suggestions`;
+    return `escitalopram=${escitalopramSuggestions.length}, azitromicina=${azitromicinaSuggestions.length} suggestions`;
   });
 
   await runStep("US /api/check", async () => {
@@ -348,8 +422,8 @@ async function run() {
     const payload = {
       region: "br",
       drugs: [
-        toCheckDrugInput(brDrugA, "Varfarina"),
-        toCheckDrugInput(brDrugB, "Losartana"),
+        toCheckDrugInput(brDrugA, "Escitalopram"),
+        toCheckDrugInput(brDrugB, "Azitromicina"),
       ],
     };
 
@@ -376,6 +450,11 @@ async function run() {
     assert(
       data.drugs.every((d) => d.foundInOpenFda === true && !d.errorCode),
       "POST /api/check (BR): expected all drugs found in ANVISA/Prescri without errorCode"
+    );
+    assert(
+      data.pairs[0].status === "mention_found" &&
+        data.pairs[0].matches.length > 0,
+      `POST /api/check (BR): expected mention_found with matches for Escitalopram + Azitromicina, got status=${data.pairs[0].status}, matches=${data.pairs[0].matches.length}`
     );
 
     return `status=${data.pairs[0].status}, matches=${data.pairs[0].matches.length}`;

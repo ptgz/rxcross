@@ -153,13 +153,21 @@ export function InteractionChecker({
   );
 
   const checkAbortRef = useRef<AbortController | null>(null);
+  const hydrationAbortRef = useRef<AbortController | null>(null);
   const isBr = region === "br";
   const t = translations[region].checker;
   const examples = isBr ? BR_EXAMPLES : US_EXAMPLES;
 
+  const cancelHydration = useCallback(() => {
+    hydrationAbortRef.current?.abort();
+    hydrationAbortRef.current = null;
+    setIsHydratingFromUrl(false);
+  }, []);
+
   useEffect(() => {
     return () => {
       checkAbortRef.current?.abort();
+      hydrationAbortRef.current?.abort();
     };
   }, []);
 
@@ -174,22 +182,23 @@ export function InteractionChecker({
   }, [selectedDrugs, onSelectedDrugsChange]);
 
   function handleAddDrugs(drugsToAdd: SelectedDrug[]) {
-    if (drugsToAdd.length === 0 || selectedDrugs.length >= MAX_DRUGS) return;
+    if (drugsToAdd.length === 0) return;
 
-    const next = [...selectedDrugs];
-    for (const drug of drugsToAdd) {
-      if (next.length >= MAX_DRUGS) break;
-      if (next.some((d) => isSameSelectedDrug(d, drug))) continue;
-      next.push(drug);
-    }
-
-    if (next.length === selectedDrugs.length) return;
-
+    cancelHydration();
     checkAbortRef.current?.abort();
     checkAbortRef.current = null;
     setIsChecking(false);
     onCancelRegionSwitch?.();
-    setSelectedDrugs(next);
+    setSelectedDrugs((prev) => {
+      if (prev.length >= MAX_DRUGS) return prev;
+      const next = [...prev];
+      for (const drug of drugsToAdd) {
+        if (next.length >= MAX_DRUGS) break;
+        if (next.some((d) => isSameSelectedDrug(d, drug))) continue;
+        next.push(drug);
+      }
+      return next.length === prev.length ? prev : next;
+    });
     setReport(null);
     setErrorMessage(null);
     onClearExternalError?.();
@@ -201,6 +210,7 @@ export function InteractionChecker({
   }
 
   function handleRemoveDrug(normalizedName: string) {
+    cancelHydration();
     checkAbortRef.current?.abort();
     checkAbortRef.current = null;
     setIsChecking(false);
@@ -215,6 +225,7 @@ export function InteractionChecker({
   }
 
   function handleClear() {
+    cancelHydration();
     checkAbortRef.current?.abort();
     checkAbortRef.current = null;
     setIsChecking(false);
@@ -234,6 +245,9 @@ export function InteractionChecker({
         return;
       }
 
+      if (externalSignal !== hydrationAbortRef.current?.signal) {
+        cancelHydration();
+      }
       checkAbortRef.current?.abort();
       const controller = new AbortController();
       checkAbortRef.current = controller;
@@ -295,7 +309,7 @@ export function InteractionChecker({
         }
       }
     },
-    [onClearExternalError, region, t.apiErrorFallback, t.minDrugsError, t.networkError]
+    [cancelHydration, onClearExternalError, region, t.apiErrorFallback, t.minDrugsError, t.networkError]
   );
 
   // Hydrate drugs from ?drugs=... on initial mount (or run a region-fallback handoff) and auto-run the check
@@ -323,6 +337,7 @@ export function InteractionChecker({
     if (terms.length < 2) return;
 
     const controller = new AbortController();
+    hydrationAbortRef.current = controller;
 
     async function hydrateAndRun() {
       setIsHydratingFromUrl(true);
@@ -429,6 +444,9 @@ export function InteractionChecker({
 
     return () => {
       controller.abort();
+      if (hydrationAbortRef.current === controller) {
+        hydrationAbortRef.current = null;
+      }
     };
   }, [handoff, region, runCheck, t]);
 

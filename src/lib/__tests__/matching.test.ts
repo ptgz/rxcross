@@ -458,4 +458,183 @@ describe("matching engine", () => {
       expect(pair.matches[0].primaryMatchedTerm.toLowerCase()).toBe("sulfametoxazol");
     });
   });
+
+  describe("false-positive regression guards (P0-2) and Tier 2 multi-excerpt matching (P1-1)", () => {
+    it("does NOT trigger nephrotoxicity or hepatotoxicity on routine CKD/hepatic impairment dosing phrases", () => {
+      const metformin = makeDrug("Metformin");
+      const gabapentin = makeDrug("Gabapentin");
+
+      const metforminLabel = makeLabel(metformin, {
+        warnings: [
+          "Assess renal function before initiation; contraindicated in severe renal impairment (eGFR < 30 mL/min).",
+          "Avoid use in patients with hepatic impairment.",
+        ],
+      });
+      const gabapentinLabel = makeLabel(gabapentin, {
+        warnings: [
+          "Dosage adjustment is required in patients with renal impairment based on creatinine clearance.",
+        ],
+      });
+
+      const matchesEn = findSharedRiskMatches(
+        metformin,
+        metforminLabel,
+        gabapentin,
+        gabapentinLabel,
+        [],
+        "us"
+      );
+      expect(matchesEn.some((m) => m.riskId === "nephrotoxicity")).toBe(false);
+      expect(matchesEn.some((m) => m.riskId === "hepatotoxicity")).toBe(false);
+
+      const metPt = makeLabel(metformin, {
+        warnings: ["Ajuste de dose necessário em pacientes com insuficiência renal ou insuficiência hepática."],
+      });
+      const gabPt = makeLabel(gabapentin, {
+        warnings: ["Reduzir a dose na insuficiência renal moderada e na insuficiência hepática."],
+      });
+      const matchesPt = findSharedRiskMatches(
+        metformin,
+        metPt,
+        gabapentin,
+        gabPt,
+        [],
+        "br"
+      );
+      expect(matchesPt.some((m) => m.riskId === "nephrotoxicity")).toBe(false);
+      expect(matchesPt.some((m) => m.riskId === "hepatotoxicity")).toBe(false);
+    });
+
+    it("does NOT trigger cns_depression on bare 'sedation' in adverse_reactions or warnings", () => {
+      const drugA = makeDrug("Cetirizine");
+      const drugB = makeDrug("Loratadine");
+
+      const labelA = makeLabel(drugA, {
+        adverse_reactions: ["Mild sedation and dry mouth occurred in 2% of patients."],
+        warnings: ["Somnolence or sedation may occur in sensitive individuals."],
+      });
+      const labelB = makeLabel(drugB, {
+        adverse_reactions: ["Sedation was reported at rates similar to placebo."],
+      });
+
+      const matches = findSharedRiskMatches(drugA, labelA, drugB, labelB, [], "us");
+      expect(matches.some((m) => m.riskId === "cns_depression")).toBe(false);
+    });
+
+    it("does NOT trigger CYP or QT shared risks on negated label statements", () => {
+      const drugA = makeDrug("DrugA");
+      const drugB = makeDrug("DrugB");
+
+      const labelAEn = makeLabel(drugA, {
+        drug_interactions: ["In vitro studies show DrugA does not inhibit CYP3A4 or CYP2D6."],
+        warnings: ["No QT prolongation was observed at therapeutic doses."],
+      });
+      const labelBEn = makeLabel(drugB, {
+        drug_interactions: ["DrugB is a CYP3A4 substrate."],
+        warnings: ["QT prolongation has been reported."],
+      });
+
+      const matchesEn = findSharedRiskMatches(drugA, labelAEn, drugB, labelBEn, [], "us");
+      expect(matchesEn.some((m) => m.riskId === "cyp3a4_overlap")).toBe(false);
+      expect(matchesEn.some((m) => m.riskId === "qt_prolongation")).toBe(false);
+
+      const labelAPt = makeLabel(drugA, {
+        warnings: ["Não houve prolongamento do intervalo QT nem inibição da CYP3A4 nos estudos clínicos."],
+      });
+      const labelBPt = makeLabel(drugB, {
+        warnings: ["Pode causar prolongamento do intervalo QT. É um inibidor da CYP3A4."],
+      });
+
+      const matchesPt = findSharedRiskMatches(drugA, labelAPt, drugB, labelBPt, [], "br");
+      expect(matchesPt.some((m) => m.riskId === "qt_prolongation")).toBe(false);
+      expect(matchesPt.some((m) => m.riskId === "cyp3a4_overlap")).toBe(false);
+    });
+
+    it("ignores generic OTC store brandNames like ALLERGY, SLEEP, HEART, FEVER in direct matching", () => {
+      const aspirin = makeDrug("Aspirin");
+      const loratadine = makeDrug("Loratadine");
+
+      const aspirinLabel = makeLabel(aspirin, {
+        warnings: [
+          "Ask a doctor before use if you have heart disease, fever, or trouble with sleep or allergy symptoms.",
+        ],
+      });
+      const loratadineLabel = makeLabel(
+        loratadine,
+        {},
+        { brandNames: ["ALLERGY", "SLEEP", "HEART"] }
+      );
+
+      const report = buildInteractionReport(
+        [aspirin, loratadine],
+        [aspirinLabel, loratadineLabel],
+        "us"
+      );
+
+      expect(report.pairs[0].status).toBe("no_mention_found");
+      expect(report.pairs[0].matches).toHaveLength(0);
+    });
+
+    it("preserves Tier 2 concomitant class warnings even when an earlier hypersensitivity subsection mentions the class", () => {
+      const escitalopram = makeDrug("Escitalopram");
+      const ibuprofen = makeDrug("Ibuprofen");
+
+      const padding = "Routine clinical monitoring is advised for all patients. ".repeat(10);
+      const escLabel = makeLabel(
+        escitalopram,
+        {
+          warnings: [
+            `5.1 Hypersensitivity: allergic reactions have been reported after taking NSAIDs.${padding}5.4 Bleeding Risk: concomitant use of NSAIDs increases the risk of gastrointestinal bleeding.`,
+          ],
+        },
+        { pharmClasses: ["Selective Serotonin Reuptake Inhibitor"] }
+      );
+      const ibuLabel = makeLabel(
+        ibuprofen,
+        {},
+        { pharmClasses: ["Nonsteroidal Anti-inflammatory Drug"] }
+      );
+
+      const report = buildInteractionReport(
+        [escitalopram, ibuprofen],
+        [escLabel, ibuLabel],
+        "us"
+      );
+
+      const pair = report.pairs[0];
+      expect(pair.matches.some((m) => m.matchType === "class")).toBe(true);
+      expect(
+        pair.matches.some(
+          (m) => m.matchType === "class" && m.excerpt.includes("gastrointestinal bleeding")
+        )
+      ).toBe(true);
+    });
+
+    it("suppresses redundant shared_risk matches when a direct or class excerpt already covers the same risk", () => {
+      const warfarin = makeDrug("Warfarin");
+      const ibuprofen = makeDrug("Ibuprofen");
+
+      const warfarinLabel = makeLabel(warfarin, {
+        drug_interactions: [
+          "Concomitant use of ibuprofen increases the risk of bleeding and gastrointestinal hemorrhage.",
+        ],
+      });
+      const ibuprofenLabel = makeLabel(ibuprofen, {
+        warnings: ["NSAIDs may cause serious gastrointestinal bleeding."],
+      });
+
+      const report = buildInteractionReport(
+        [warfarin, ibuprofen],
+        [warfarinLabel, ibuprofenLabel],
+        "us"
+      );
+
+      expect(report.pairs[0].matches.some((m) => m.matchType === "direct")).toBe(true);
+      expect(
+        report.pairs[0].matches.some(
+          (m) => m.matchType === "shared_risk" && m.riskId === "bleeding_risk"
+        )
+      ).toBe(false);
+    });
+  });
 });

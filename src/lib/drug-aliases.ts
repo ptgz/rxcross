@@ -1,3 +1,4 @@
+import { PT_SALT_PREFIXES } from "./interactions";
 import { MAX_SHARE_DRUGS, pickBestDrugSuggestion } from "./share-url";
 import type { DrugSuggestion, Region, SelectedDrug } from "./types";
 
@@ -41,6 +42,12 @@ const COMMON_SALT_SUFFIX_RE =
 
 function stripCommonSaltSuffix(folded: string): string {
   let current = folded;
+  for (const prefix of PT_SALT_PREFIXES) {
+    if (current.startsWith(prefix)) {
+      current = current.slice(prefix.length).trim();
+      break;
+    }
+  }
   for (let i = 0; i < 2; i++) {
     const next = current.replace(COMMON_SALT_SUFFIX_RE, "").trim();
     if (next === current) break;

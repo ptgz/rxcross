@@ -86,19 +86,73 @@ function readStringArray(value: unknown): string[] {
   return [];
 }
 
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  aacute: "á",
+  Aacute: "Á",
+  agrave: "à",
+  Agrave: "À",
+  acirc: "â",
+  Acirc: "Â",
+  atilde: "ã",
+  Atilde: "Ã",
+  ccedil: "ç",
+  Ccedil: "Ç",
+  eacute: "é",
+  Eacute: "É",
+  ecirc: "ê",
+  Ecirc: "Ê",
+  iacute: "í",
+  Iacute: "Í",
+  oacute: "ó",
+  Oacute: "Ó",
+  ocirc: "ô",
+  Ocirc: "Ô",
+  otilde: "õ",
+  Otilde: "Õ",
+  uacute: "ú",
+  Uacute: "Ú",
+  uuml: "ü",
+  Uuml: "Ü",
+  ordm: "º",
+  ordf: "ª",
+  ndash: "–",
+  mdash: "—",
+};
+
+function decodeHtmlEntities(text: string): string {
+  return text.replace(
+    /&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,
+    (fullMatch, entity: string) => {
+      if (entity.startsWith("#x") || entity.startsWith("#X")) {
+        const codePoint = Number.parseInt(entity.slice(2), 16);
+        return Number.isFinite(codePoint) && codePoint > 0 && codePoint <= 0x10ffff
+          ? String.fromCodePoint(codePoint)
+          : fullMatch;
+      }
+      if (entity.startsWith("#")) {
+        const codePoint = Number.parseInt(entity.slice(1), 10);
+        return Number.isFinite(codePoint) && codePoint > 0 && codePoint <= 0x10ffff
+          ? String.fromCodePoint(codePoint)
+          : fullMatch;
+      }
+      return NAMED_HTML_ENTITIES[entity] ?? NAMED_HTML_ENTITIES[entity.toLowerCase()] ?? fullMatch;
+    }
+  );
+}
+
 function stripHtmlToPlainText(raw: string): string {
-  return raw
+  const withoutTags = raw
     .replace(/<br\s*\/?>/gi, " ")
     .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/<[^>]+>/g, " ");
+
+  return decodeHtmlEntities(withoutTags).replace(/\s+/g, " ").trim();
 }
 
 function extractTextBlocks(value: unknown): string[] {
@@ -324,6 +378,14 @@ function classifyPortugueseSectionKey(rawKey: string): LabelSectionKey | null {
   const folded = foldDiacritics(rawKey).toLowerCase();
 
   if (
+    folded.includes("armazenamento") ||
+    folded.includes("conservac") ||
+    folded.includes("estocagem")
+  ) {
+    return null;
+  }
+
+  if (
     folded.includes("interac") ||
     folded.includes("medicamentosas")
   ) {
@@ -341,7 +403,9 @@ function classifyPortugueseSectionKey(rawKey: string): LabelSectionKey | null {
   }
 
   if (
-    folded.includes("tarja") ||
+    folded.includes("tarja_preta") ||
+    folded.includes("tarja preta") ||
+    folded.includes("tarja-preta") ||
     folded.includes("boxed_warning") ||
     folded.includes("aviso_importante") ||
     folded.includes("alerta_maximo")
@@ -459,16 +523,21 @@ function parseBulaSections(bula: Record<string, unknown>): DrugLabelRecord["sect
     for (const entry of rawSecoes) {
       const rec = asRecord(entry);
       if (!rec) continue;
-      const keyOrTitle =
-        readString(rec.codigo) ||
-        readString(rec.chave) ||
-        readString(rec.key) ||
-        readString(rec.tipo) ||
-        readString(rec.secao) ||
-        readString(rec.titulo) ||
-        readString(rec.title) ||
-        readString(rec.nome);
-      const bucket = classifyPortugueseSectionKey(keyOrTitle);
+      const candidateKeys = [
+        readString(rec.codigo),
+        readString(rec.chave),
+        readString(rec.key),
+        readString(rec.tipo),
+        readString(rec.secao),
+        readString(rec.titulo),
+        readString(rec.title),
+        readString(rec.nome),
+      ].filter(Boolean);
+      let bucket: LabelSectionKey | null = null;
+      for (const candidate of candidateKeys) {
+        bucket = classifyPortugueseSectionKey(candidate);
+        if (bucket) break;
+      }
       addToBucket(bucket, rec);
     }
   } else {
@@ -585,8 +654,7 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
     sections.drug_interactions.length > 0 ||
     sections.warnings.length > 0 ||
     sections.contraindications.length > 0 ||
-    sections.boxed_warning.length > 0 ||
-    (sections.adverse_reactions?.length ?? 0) > 0;
+    sections.boxed_warning.length > 0;
 
   if (!hasAnyClinicalSection) {
     return emptyLabelRecord(

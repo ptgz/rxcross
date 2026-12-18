@@ -344,9 +344,87 @@ const SHARED_RISK_SECTIONS: LabelSectionKey[] = [
   "adverse_reactions",
 ];
 
+const OTC_BRAND_STOPWORDS = new Set([
+  "adult",
+  "allergy",
+  "arthritis",
+  "basic",
+  "caplet",
+  "caplets",
+  "capsule",
+  "capsules",
+  "chest",
+  "child",
+  "children",
+  "clear",
+  "complete",
+  "congestion",
+  "cough",
+  "daily",
+  "daytime",
+  "digestive",
+  "energy",
+  "extra",
+  "fever",
+  "first",
+  "gentle",
+  "headache",
+  "health",
+  "heart",
+  "herbal",
+  "infant",
+  "junior",
+  "liquid",
+  "maximum",
+  "migraine",
+  "mineral",
+  "mucus",
+  "multi",
+  "muscle",
+  "nasal",
+  "natural",
+  "night",
+  "nighttime",
+  "original",
+  "prime",
+  "rapid",
+  "regular",
+  "relief",
+  "select",
+  "severe",
+  "sinus",
+  "sleep",
+  "smart",
+  "stomach",
+  "strength",
+  "stress",
+  "super",
+  "tablet",
+  "tablets",
+  "throat",
+  "total",
+  "ultra",
+  "value",
+  "vitamin",
+  "women",
+]);
+
+const LOCAL_NEGATION_REGEX =
+  /(?<![a-z0-9])(?:no|not|without|neither|nor|never|does not|did not|do not|is not|are not|was not|were not|has not|have not|cannot|can not|nao|nem|nunca|sem|ausencia de)(?![a-z0-9])/i;
+
+function isLocallyNegated(foldedText: string, matchStart: number): boolean {
+  const rawWindowStart = Math.max(0, matchStart - 60);
+  let before = foldedText.slice(rawWindowStart, matchStart);
+  const boundaryMatch = /[\r\n.!?;](?=[^\r\n.!?;]*$)/.exec(before);
+  if (boundaryMatch) {
+    before = before.slice(boundaryMatch.index + 1);
+  }
+  return LOCAL_NEGATION_REGEX.test(before);
+}
+
 const MAX_FULL_SECTION_CHARS = 12000;
 
-const PT_SALT_PREFIXES = [
+export const PT_SALT_PREFIXES = [
   "cloridrato de ",
   "oxalato de ",
   "maleato de ",
@@ -464,7 +542,11 @@ function buildDirectSearchTerms(
     }
     for (const brand of label.brandNames.slice(0, 3)) {
       const cleanBrand = brand.trim().toLowerCase();
-      if (cleanBrand.length >= 5 && !/\s/.test(cleanBrand)) {
+      if (
+        cleanBrand.length >= 5 &&
+        !/\s/.test(cleanBrand) &&
+        !OTC_BRAND_STOPWORDS.has(cleanBrand)
+      ) {
         rawCandidates.add(cleanBrand);
       }
     }
@@ -516,7 +598,7 @@ function extractExcerptsFromText(
       end: origEnd,
       term: text.slice(origStart, origEnd),
     });
-    if (matches.length >= 12) break;
+    if (matches.length >= 60) break;
   }
 
   if (matches.length === 0) return [];
@@ -635,7 +717,7 @@ export function findDirectionalMatches(
 
     // Tier 2: Pharmacological class-level mention
     for (const group of classGroups) {
-      const excerpts = extractExcerptsFromText(combinedText, group.terms, 1);
+      const excerpts = extractExcerptsFromText(combinedText, group.terms, 4);
       for (const item of excerpts) {
         const excerptKey = normalizeExcerptKey(section, item.excerpt);
         if (seenExcerpts.has(excerptKey)) continue;
@@ -682,22 +764,30 @@ function buildSharedRiskRegex(patterns: string[]): RegExp {
 function findDrugRiskEvidence(
   drug: SelectedDrug,
   label: DrugLabelRecord,
-  patterns: string[]
+  patterns: string[],
+  sectionsToSearch: LabelSectionKey[] = SHARED_RISK_SECTIONS
 ): SharedRiskDrugEvidence | null {
   if (!label.found || patterns.length === 0) return null;
 
-  for (const section of SHARED_RISK_SECTIONS) {
+  for (const section of sectionsToSearch) {
     const blocks = label.sections[section] ?? [];
     if (!blocks.length) continue;
 
     const combinedText = blocks.join(" ");
     const { folded, indexMap } = buildFoldedIndex(combinedText);
     const regex = buildSharedRiskRegex(patterns);
-    const match = regex.exec(folded);
-    if (!match) continue;
+    let match: RegExpExecArray | null;
+    let validMatch: RegExpExecArray | null = null;
+    while ((match = regex.exec(folded)) !== null) {
+      if (!isLocallyNegated(folded, match.index)) {
+        validMatch = match;
+        break;
+      }
+    }
+    if (!validMatch) continue;
 
-    const origStart = indexMap[match.index];
-    const origEnd = indexMap[match.index + match[0].length - 1] + 1;
+    const origStart = indexMap[validMatch.index];
+    const origEnd = indexMap[validMatch.index + validMatch[0].length - 1] + 1;
     const primaryMatchedTerm = combinedText.slice(origStart, origEnd);
 
     const { snippet } = extractSentenceSnappedExcerpt(
@@ -765,10 +855,25 @@ export function findSharedRiskMatches(
     });
     if (alreadyCovered) continue;
 
-    const evidenceA = findDrugRiskEvidence(drugA, labelA, patterns);
+    const sectionsForProfile =
+      profile.id === "cns_depression"
+        ? SEARCHABLE_SECTIONS
+        : SHARED_RISK_SECTIONS;
+
+    const evidenceA = findDrugRiskEvidence(
+      drugA,
+      labelA,
+      patterns,
+      sectionsForProfile
+    );
     if (!evidenceA) continue;
 
-    const evidenceB = findDrugRiskEvidence(drugB, labelB, patterns);
+    const evidenceB = findDrugRiskEvidence(
+      drugB,
+      labelB,
+      patterns,
+      sectionsForProfile
+    );
     if (!evidenceB) continue;
 
     const riskLabel = getSharedRiskLabel(profile, region);

@@ -338,4 +338,78 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     expect(report.pairs[0].status).toBe("incomplete_data");
     expect(report.pairs[0].missingLabels).toEqual(["Warfarin"]);
   });
+
+  it("prefers a plain single-ingredient label over a longer combination label with a boxed_warning", async () => {
+    const acetaminophenDrug: SelectedDrug = {
+      rxcui: "161",
+      name: "Acetaminophen",
+      normalizedName: "acetaminophen",
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              set_id: "opioid-combo-setid",
+              openfda: {
+                generic_name: ["HYDROCODONE BITARTRATE AND ACETAMINOPHEN"],
+                rxcui: ["857005"],
+              },
+              boxed_warning: [
+                "WARNING: ADDICTION, ABUSE, AND MISUSE; LIFE-THREATENING RESPIRATORY DEPRESSION; ACCIDENTAL INGESTION.",
+              ],
+              drug_interactions: [
+                "Concomitant use with benzodiazepines or other CNS depressants may result in profound sedation, respiratory depression, coma, and death.",
+              ],
+              warnings: ["Opioid risks and hepatotoxicity warnings."],
+              contraindications: ["Significant respiratory depression."],
+            },
+            {
+              set_id: "plain-acetaminophen-setid",
+              openfda: {
+                generic_name: ["ACETAMINOPHEN"],
+                rxcui: ["161"],
+              },
+              warnings: ["Liver warning: severe liver damage may occur if you take more than 4,000 mg in 24 hours."],
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(acetaminophenDrug);
+
+    expect(record.found).toBe(true);
+    expect(record.setId).toBe("plain-acetaminophen-setid");
+    expect(record.hasBoxedWarning).toBe(false);
+    expect(record.genericNames).toEqual(["ACETAMINOPHEN"]);
+  });
+
+  it("returns found: false (NOT_FOUND) when only adverse_reactions is populated", async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "adverse-only-setid",
+                openfda: { generic_name: ["WARFARIN"] },
+                adverse_reactions: ["Nausea, headache, and mild bruising."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinDrug);
+
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("NOT_FOUND");
+  });
 });

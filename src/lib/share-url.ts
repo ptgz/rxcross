@@ -1,11 +1,6 @@
-import { parseExplicitRegion } from "./region";
 import type { DrugSuggestion, Region, SelectedDrug } from "./types";
 
 export const MAX_SHARE_DRUGS = 8;
-
-export function parseRegionParam(raw: string | null): Region {
-  return parseExplicitRegion(raw) ?? "us";
-}
 
 function foldForMatch(value: string): string {
   return value

@@ -48,6 +48,7 @@ export function DrugSearchInput({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
   const multiAbortRef = useRef<AbortController | null>(null);
   const listboxId = useId();
   const isAtLimit = selectedDrugs.length >= maxDrugs;
@@ -92,6 +93,7 @@ export function DrugSearchInput({
     }
 
     const controller = new AbortController();
+    searchAbortRef.current = controller;
     const timer = setTimeout(async () => {
       setIsLoading(true);
       setErrorMessage(null);
@@ -101,14 +103,16 @@ export function DrugSearchInput({
           `/api/drugs?q=${encodeURIComponent(normalizedQuery)}&region=${region}`,
           { signal: controller.signal }
         );
-        const data = (await res.json()) as {
+        const data = (await res.json().catch(() => null)) as {
           suggestions?: DrugSuggestion[];
           error?: string;
-        };
+        } | null;
 
-        if (!res.ok) {
+        if (controller.signal.aborted) return;
+
+        if (!res.ok || !data) {
           setSuggestions([]);
-          setErrorMessage(data.error ?? t.apiErrorFallback);
+          setErrorMessage(data?.error ?? t.apiErrorFallback);
           setIsOpen(true);
           return;
         }
@@ -125,7 +129,8 @@ export function DrugSearchInput({
           setIsOpen(true);
         }
       } finally {
-        if (!controller.signal.aborted) {
+        if (searchAbortRef.current === controller) {
+          searchAbortRef.current = null;
           setIsLoading(false);
         }
       }
@@ -151,6 +156,7 @@ export function DrugSearchInput({
     });
     setQuery("");
     setSuggestions([]);
+    setIsLoading(false);
     setMultiNotice(null);
     setIsOpen(false);
     setActiveIndex(-1);
@@ -160,27 +166,43 @@ export function DrugSearchInput({
   async function lookupTermSuggestion(
     term: string,
     signal: AbortSignal
-  ): Promise<DrugSuggestion | null> {
+  ): Promise<{ suggestion: DrugSuggestion | null; apiError: string | null }> {
     const normalized = term.trim().toLowerCase();
     const cacheKey = `${region}:${normalized}`;
     const cached = drugSearchCache.get(cacheKey);
     if (cached) {
-      return pickBestDrugSuggestion(term, cached);
+      return {
+        suggestion: pickBestDrugSuggestion(term, cached),
+        apiError: null,
+      };
     }
 
     const res = await fetch(
       `/api/drugs?q=${encodeURIComponent(normalized)}&region=${region}`,
       { signal }
     );
-    if (!res.ok) {
-      return null;
-    }
-    const data = (await res.json()) as {
+    const data = (await res.json().catch(() => null)) as {
       suggestions?: DrugSuggestion[];
-    };
+      error?: string;
+    } | null;
+
+    if (signal.aborted) {
+      return { suggestion: null, apiError: null };
+    }
+
+    if (!res.ok || !data) {
+      return {
+        suggestion: null,
+        apiError: data?.error ?? t.apiErrorFallback,
+      };
+    }
+
     const list = data.suggestions ?? [];
     setCachedSuggestions(cacheKey, list);
-    return pickBestDrugSuggestion(term, list);
+    return {
+      suggestion: pickBestDrugSuggestion(term, list),
+      apiError: null,
+    };
   }
 
   async function handleChooseMulti() {
@@ -198,9 +220,16 @@ export function DrugSearchInput({
       const lookups = await Promise.all(
         multiTerms.map(async (term) => {
           try {
-            const best = await lookupTermSuggestion(term, controller.signal);
+            const { suggestion: best, apiError } = await lookupTermSuggestion(
+              term,
+              controller.signal
+            );
             if (!best) {
-              return { term, drug: null as SelectedDrug | null };
+              return {
+                term,
+                drug: null as SelectedDrug | null,
+                apiError,
+              };
             }
             return {
               term,
@@ -210,12 +239,17 @@ export function DrugSearchInput({
                 name: best.name,
                 normalizedName: best.normalizedName,
               } as SelectedDrug,
+              apiError: null as string | null,
             };
           } catch (err) {
             if ((err as Error).name === "AbortError") {
               throw err;
             }
-            return { term, drug: null as SelectedDrug | null };
+            return {
+              term,
+              drug: null as SelectedDrug | null,
+              apiError: null as string | null,
+            };
           }
         })
       );
@@ -224,10 +258,16 @@ export function DrugSearchInput({
 
       const resolved: SelectedDrug[] = [];
       const unmatched: string[] = [];
+      let firstApiError: string | null = null;
 
       for (const item of lookups) {
+        if (item.apiError && !firstApiError) {
+          firstApiError = item.apiError;
+        }
         if (!item.drug) {
-          unmatched.push(item.term);
+          if (!item.apiError) {
+            unmatched.push(item.term);
+          }
           continue;
         }
         const isDuplicate =
@@ -249,12 +289,19 @@ export function DrugSearchInput({
         }
       }
 
-      setQuery("");
+      if (resolved.length > 0 || !firstApiError) {
+        setQuery("");
+      }
       setSuggestions([]);
-      setIsOpen(false);
       setActiveIndex(-1);
       if (unmatched.length > 0) {
         setMultiNotice(t.multiAddNotFound(unmatched));
+      }
+      if (firstApiError) {
+        setErrorMessage(firstApiError);
+        setIsOpen(true);
+      } else {
+        setIsOpen(false);
       }
       inputRef.current?.focus();
     } catch (err) {
@@ -389,7 +436,9 @@ export function DrugSearchInput({
           className="w-full rounded-md border border-border-strong bg-surface py-3 pr-24 pl-10 text-[15px] text-ink placeholder:text-muted/70 transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:bg-paper disabled:text-muted"
         />
 
-        {isLoading && (
+        {isLoading &&
+          !isMultiMode &&
+          query.trim().length >= minQueryLength && (
           <div className="pointer-events-none absolute right-3 flex items-center text-xs text-accent">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
@@ -423,40 +472,52 @@ export function DrugSearchInput({
           className="absolute z-20 mt-1.5 w-full overflow-hidden rounded-md border border-border-strong bg-surface shadow-[0_8px_24px_rgba(20,34,32,0.08)]"
         >
           {isMultiMode ? (
-            <ul className="divide-y divide-border/60">
-              <li
-                id={`${listboxId}-opt-0`}
-                role="option"
-                aria-selected={true}
-                aria-disabled={isResolvingMulti}
-              >
-                <button
-                  type="button"
-                  disabled={isResolvingMulti}
-                  onClick={() => void handleChooseMulti()}
-                  className="flex w-full items-center justify-between gap-3 bg-accent-soft/75 px-4 py-3 text-left text-sm text-ink transition-colors hover:bg-accent-soft disabled:cursor-wait disabled:opacity-80"
+            <>
+              {errorMessage && (
+                <div
+                  role="alert"
+                  className="border-b border-border/60 px-4 py-3 text-sm text-crimson"
                 >
-                  <span className="min-w-0">
-                    <span className="block font-medium text-ink">
-                      {isResolvingMulti
-                        ? t.multiAddLoading(multiTerms.length)
-                        : t.multiAddTitle(
-                            multiTerms.length,
-                            multiTerms.join(", ")
-                          )}
+                  {errorMessage}
+                </div>
+              )}
+              <ul className="divide-y divide-border/60">
+                <li
+                  id={`${listboxId}-opt-0`}
+                  role="option"
+                  aria-selected={true}
+                  aria-disabled={isResolvingMulti}
+                >
+                  <button
+                    type="button"
+                    disabled={isResolvingMulti}
+                    onClick={() => void handleChooseMulti()}
+                    className="flex w-full items-center justify-between gap-3 bg-accent-soft/75 px-4 py-3 text-left text-sm text-ink transition-colors hover:bg-accent-soft disabled:cursor-wait disabled:opacity-80"
+                  >
+                    <span className="min-w-0">
+                      <span className="block font-medium text-ink">
+                        {isResolvingMulti
+                          ? t.multiAddLoading(multiTerms.length)
+                          : t.multiAddTitle(
+                              multiTerms.length,
+                              multiTerms.join(", ")
+                            )}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-muted">
+                        {t.multiAddSubtitle}
+                      </span>
                     </span>
-                    <span className="mt-0.5 block text-xs text-muted">
-                      {t.multiAddSubtitle}
-                    </span>
-                  </span>
-                  {isResolvingMulti && (
-                    <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
-                  )}
-                </button>
-              </li>
-            </ul>
+                    {isResolvingMulti && (
+                      <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
+                    )}
+                  </button>
+                </li>
+              </ul>
+            </>
           ) : errorMessage ? (
-            <div className="px-4 py-3 text-sm text-crimson">{errorMessage}</div>
+            <div role="alert" className="px-4 py-3 text-sm text-crimson">
+              {errorMessage}
+            </div>
           ) : suggestions.length === 0 && !isLoading ? (
             <div className="px-4 py-3 text-sm text-muted">
               {t.emptyPrefix}{" "}

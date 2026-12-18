@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveDrugsForRegion } from "@/lib/drug-aliases";
 import { translations } from "@/lib/i18n";
 import {
@@ -147,9 +147,16 @@ export function InteractionChecker({
       : null
   );
 
+  const checkAbortRef = useRef<AbortController | null>(null);
   const isBr = region === "br";
   const t = translations[region].checker;
   const examples = isBr ? BR_EXAMPLES : US_EXAMPLES;
+
+  useEffect(() => {
+    return () => {
+      checkAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     onSelectedDrugsChange?.(selectedDrugs);
@@ -176,6 +183,9 @@ export function InteractionChecker({
   }
 
   function handleRemoveDrug(normalizedName: string) {
+    checkAbortRef.current?.abort();
+    checkAbortRef.current = null;
+    setIsChecking(false);
     setSelectedDrugs((prev) =>
       prev.filter((d) => d.normalizedName !== normalizedName)
     );
@@ -186,6 +196,9 @@ export function InteractionChecker({
   }
 
   function handleClear() {
+    checkAbortRef.current?.abort();
+    checkAbortRef.current = null;
+    setIsChecking(false);
     setSelectedDrugs([]);
     setReport(null);
     setErrorMessage(null);
@@ -195,11 +208,27 @@ export function InteractionChecker({
   }
 
   const runCheck = useCallback(
-    async (drugsToCheck: SelectedDrug[], signal?: AbortSignal) => {
+    async (drugsToCheck: SelectedDrug[], externalSignal?: AbortSignal) => {
       if (drugsToCheck.length < 2) {
         setErrorMessage(t.minDrugsError);
         return;
       }
+
+      checkAbortRef.current?.abort();
+      const controller = new AbortController();
+      checkAbortRef.current = controller;
+
+      if (externalSignal?.aborted) {
+        controller.abort();
+        return;
+      }
+
+      const handleExternalAbort = () => {
+        controller.abort();
+      };
+      externalSignal?.addEventListener("abort", handleExternalAbort, {
+        once: true,
+      });
 
       replaceShareUrl(region, drugsToCheck);
       setIsChecking(true);
@@ -211,30 +240,37 @@ export function InteractionChecker({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ region, drugs: drugsToCheck }),
-          signal,
+          signal: controller.signal,
         });
 
-        const data = (await response.json()) as CheckInteractionsResponse & {
-          error?: string;
-        };
+        const data = (await response.json().catch(() => null)) as
+          | (CheckInteractionsResponse & {
+              error?: string;
+              code?: string;
+            })
+          | null;
 
-        if (signal?.aborted) return;
+        if (controller.signal.aborted) return;
 
-        if (!response.ok) {
+        if (!response.ok || !data) {
           setReport(null);
-          setErrorMessage(data.error ?? t.apiErrorFallback);
+          setErrorMessage(data?.error ?? t.apiErrorFallback);
           return;
         }
 
         setReport(data);
       } catch (err) {
-        if ((err as Error).name === "AbortError" || signal?.aborted) {
+        if ((err as Error).name === "AbortError" || controller.signal.aborted) {
           return;
         }
         setReport(null);
         setErrorMessage(t.networkError);
       } finally {
-        if (!signal?.aborted) {
+        externalSignal?.removeEventListener("abort", handleExternalAbort);
+        if (checkAbortRef.current === controller) {
+          checkAbortRef.current = null;
+        }
+        if (!controller.signal.aborted) {
           setIsChecking(false);
         }
       }
@@ -281,15 +317,25 @@ export function InteractionChecker({
                 `/api/drugs?q=${encodeURIComponent(term)}&region=${region}`,
                 { signal: controller.signal }
               );
-              if (!res.ok) {
-                return { term, drug: null as SelectedDrug | null };
-              }
-              const data = (await res.json()) as {
+              const data = (await res.json().catch(() => null)) as {
                 suggestions?: DrugSuggestion[];
-              };
-              const best = pickBestDrugSuggestion(term, data.suggestions ?? []);
+                error?: string;
+              } | null;
+              if (!res.ok) {
+                return {
+                  term,
+                  drug: null as SelectedDrug | null,
+                  apiError:
+                    data?.error ?? translations[region].search.apiErrorFallback,
+                };
+              }
+              const best = pickBestDrugSuggestion(term, data?.suggestions ?? []);
               if (!best) {
-                return { term, drug: null as SelectedDrug | null };
+                return {
+                  term,
+                  drug: null as SelectedDrug | null,
+                  apiError: null as string | null,
+                };
               }
               return {
                 term,
@@ -299,12 +345,17 @@ export function InteractionChecker({
                   name: best.name,
                   normalizedName: best.normalizedName,
                 } as SelectedDrug,
+                apiError: null as string | null,
               };
             } catch (err) {
               if ((err as Error).name === "AbortError") {
                 throw err;
               }
-              return { term, drug: null as SelectedDrug | null };
+              return {
+                term,
+                drug: null as SelectedDrug | null,
+                apiError: null as string | null,
+              };
             }
           })
         );
@@ -313,10 +364,16 @@ export function InteractionChecker({
 
         const resolved: SelectedDrug[] = [];
         const unmatched: string[] = [];
+        let firstApiError: string | null = null;
 
         for (const item of lookups) {
+          if (item.apiError && !firstApiError) {
+            firstApiError = item.apiError;
+          }
           if (!item.drug) {
-            unmatched.push(item.term);
+            if (!item.apiError) {
+              unmatched.push(item.term);
+            }
             continue;
           }
           const isDuplicate = resolved.some((existing) =>
@@ -331,9 +388,12 @@ export function InteractionChecker({
         if (unmatched.length > 0) {
           setUrlWarning(t.unmatchedUrlDrugsWarning(unmatched));
         }
+        if (firstApiError) {
+          setErrorMessage(firstApiError);
+        }
         setIsHydratingFromUrl(false);
 
-        if (resolved.length >= 2) {
+        if (resolved.length >= 2 && !firstApiError) {
           await runCheck(resolved, controller.signal);
         }
       } catch (err) {

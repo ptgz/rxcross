@@ -57,7 +57,7 @@ To address this, `POST /api/check` runs a four-tier pairwise cross-check across 
 2. **Tier 2 — Pharmacological class-level mention:** Extracts `openfda.pharm_class_epc` (or ANVISA therapeutic class / active-ingredient class mapping in BR mode) and expands it via `src/lib/pharm-classes.ts` into clinical acronyms and Portuguese/English synonyms (`NSAID`/`AINE`, `SSRI`/`ISRS`, `statin`/`estatina`, `MAOI`/`IMAO`, `PPI`/`IBP`, etc.).
 3. **Tier 3 — Shared additive risk:** Independent risk/pathway detection across both labels via `src/lib/shared-risks.ts` (e.g., QT prolongation, CYP450 overlap, hepatotoxicity, nephrotoxicity, serotonin syndrome, bleeding risk), tucked cleanly under an `Additional shared risks` toggle when primary direct or class hits already exist.
 4. **Tier 4 — Cross-sensitivity / history:** Sentence-bounded hypersensitivity/allergy context detection with false-positive guards that ignore unrelated parentheticals and neighboring section headers.
-5. **Therapeutic duplication alerts:** Flags pairs sharing the same active ingredient or pharmacological class (e.g., two NSAIDs, SSRIs, or statins) so overlapping therapy is surfaced alongside interaction findings.
+5. **Therapeutic duplication alerts:** Flags pairs sharing a curated pharmacological class (e.g., two NSAIDs, SSRIs, or statins) so overlapping therapy is surfaced alongside interaction findings.
 
 Each pair highlights the exact matched term in context, surfaces the triggering pharmacological class or shared risk profile, and supports match-tier filter pills in the results dossier.
 

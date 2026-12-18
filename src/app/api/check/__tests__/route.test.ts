@@ -318,4 +318,48 @@ describe("POST /api/check execution paths", () => {
     expect(typeof data.error).toBe("string");
     expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
+
+  it("returns 429 RATE_LIMITED with top-level error when upstream rate-limits all drugs", async () => {
+    vi.spyOn(openfda, "fetchOpenFdaLabel").mockImplementation(async (drug) => ({
+      queryName: drug.name,
+      rxcui: drug.rxcui,
+      found: false,
+      errorCode: "RATE_LIMITED",
+      errorMessage:
+        "Temporary openFDA API rate limit reached. Try again shortly or configure OPENFDA_API_KEY.",
+      genericNames: [],
+      brandNames: [],
+      pharmClasses: [],
+      setId: null,
+      dailyMedUrl: null,
+      hasBoxedWarning: false,
+      boxedWarningText: null,
+      sections: {
+        drug_interactions: [],
+        warnings: [],
+        contraindications: [],
+        boxed_warning: [],
+      },
+    }));
+
+    const response = await POST(
+      createJsonRequest({
+        region: "us",
+        drugs: [{ name: "Warfarin" }, { name: "Ibuprofen" }],
+      })
+    );
+    const data = (await response.json()) as {
+      code?: string;
+      error?: string;
+      summary?: { rateLimited?: boolean; drugsNotFound?: number };
+    };
+
+    expect(response.status).toBe(429);
+    expect(data.code).toBe("RATE_LIMITED");
+    expect(typeof data.error).toBe("string");
+    expect(data.error?.trim().length).toBeGreaterThan(0);
+    expect(data.summary?.rateLimited).toBe(true);
+    expect(data.summary?.drugsNotFound).toBe(2);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
 });

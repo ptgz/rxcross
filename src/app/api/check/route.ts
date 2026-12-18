@@ -242,15 +242,30 @@ export async function POST(request: NextRequest) {
 
     const report = buildInteractionReport(drugs, labels, region);
 
-    const statusCode =
-      report.summary.rateLimited && report.summary.drugsNotFound === drugs.length
-        ? 429
-        : 200;
+    if (
+      report.summary.rateLimited &&
+      report.summary.drugsNotFound === drugs.length
+    ) {
+      const rateLimitMessage =
+        labels.find((l) => l.errorCode === "RATE_LIMITED")?.errorMessage ??
+        (region === "br"
+          ? "ANVISA (Prescri API) rate limit reached. Please wait a moment and try again."
+          : "openFDA API rate limit reached. Please wait a moment and try again.");
 
-    return NextResponse.json(report, {
-      status: statusCode,
-      headers: statusCode >= 400 ? NO_STORE_HEADERS : undefined,
-    });
+      return NextResponse.json(
+        {
+          ...report,
+          error: rateLimitMessage,
+          code: "RATE_LIMITED",
+        },
+        {
+          status: 429,
+          headers: NO_STORE_HEADERS,
+        }
+      );
+    }
+
+    return NextResponse.json(report, { status: 200 });
   } catch {
     return NextResponse.json(
       {

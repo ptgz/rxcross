@@ -113,7 +113,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
 
   const deadline = Date.now() + TOTAL_FETCH_BUDGET_MS;
   let matchedResult: OpenFdaLabelResult | null = null;
-  let lastStatus = 404;
+  let hadUpstreamError = false;
   let budgetExhausted = false;
 
   try {
@@ -126,7 +126,6 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
 
       const timeoutMs = Math.min(FETCH_TIMEOUT_MS, remainingMs);
       const { status, result } = await queryOpenFda(expression, timeoutMs);
-      lastStatus = status;
 
       if (status === 429) {
         return {
@@ -150,6 +149,15 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
             boxed_warning: [],
           },
         };
+      }
+
+      if (status === 401 || status === 403) {
+        hadUpstreamError = true;
+        break;
+      }
+
+      if (status >= 500) {
+        hadUpstreamError = true;
       }
 
       if (result) {
@@ -181,7 +189,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
   }
 
   if (!matchedResult) {
-    const isUpstream = budgetExhausted || lastStatus >= 500;
+    const isUpstream = budgetExhausted || hadUpstreamError;
     return {
       queryName: drug.name,
       rxcui: drug.rxcui,

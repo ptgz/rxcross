@@ -137,6 +137,42 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     expect(record.errorCode).toBe("UPSTREAM_ERROR");
   });
 
+  it("short-circuits immediately on HTTP 403 and returns UPSTREAM_ERROR", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinDrug);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("UPSTREAM_ERROR");
+  });
+
+  it("short-circuits immediately on HTTP 401 and returns UPSTREAM_ERROR", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinDrug);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("UPSTREAM_ERROR");
+  });
+
+  it("preserves UPSTREAM_ERROR when an earlier 503 is followed by 404 fallbacks", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockImplementation(() => Promise.resolve(new Response(null, { status: 404 })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinDrug);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("UPSTREAM_ERROR");
+  });
+
   it("returns UPSTREAM_ERROR on fetch timeout or abort", async () => {
     const timeoutErr = new DOMException("The operation was aborted due to timeout", "TimeoutError");
     const fetchMock = vi.fn().mockRejectedValue(timeoutErr);

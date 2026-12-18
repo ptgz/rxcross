@@ -1,0 +1,28 @@
+name: Contract Monitor
+
+on:
+  schedule:
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run contract checks
+        env:
+          RXCROSS_BASE_URL: ${{ vars.RXCROSS_BASE_URL }}
+        run: node scripts/check-contracts.mjs

@@ -114,6 +114,8 @@ export interface TranslationDictionary {
     noMentionBefore: string;
     noMentionBetween: string;
     noMentionAfter: string;
+    zeroMentionsSummaryTitle: string;
+    zeroMentionsSummaryBody: string;
     sourcesHeading: string;
     tableHeaders: {
       medication: string;
@@ -238,7 +240,7 @@ export const translations: Record<Region, TranslationDictionary> = {
         sharedRisk: "Shared additive risk",
         crossSensitivity: "Cross-sensitivity / history",
         incompleteData: "Incomplete openFDA data",
-        noMention: "No interaction mentioned",
+        noMention: "No mention found",
         directTag: "Direct",
         classTag: "Class",
         therapeuticDuplicationTag: "Therapeutic duplication",
@@ -279,10 +281,13 @@ export const translations: Record<Region, TranslationDictionary> = {
         "Could not complete cross-checking for this pair because the FDA label for",
       incompletePairAfter: "is currently unavailable in openFDA.",
       joinAnd: " and ",
-      noMentionBefore: "No interactions found between",
+      noMentionBefore: "No mention was found between",
       noMentionBetween: "and",
       noMentionAfter:
-        "in the analyzed label sections. This does not guarantee the combination is safe — always confirm with a clinician or pharmacist.",
+        "in the queried label sections. Automated text matching can miss interactions (false negatives), so absence of findings does not guarantee the combination is safe — always confirm with a clinician or pharmacist.",
+      zeroMentionsSummaryTitle: "0 mentions found in the queried label sections",
+      zeroMentionsSummaryBody:
+        "No cross-references were detected between the selected medications in the queried label sections. Automated text matching can miss interactions (false negatives), and the absence of findings does not guarantee a combination is safe — always confirm with a clinician or pharmacist.",
       sourcesHeading: "Official sources queried for this check",
       tableHeaders: {
         medication: "Ingredient (RxNorm)",
@@ -302,11 +307,11 @@ export const translations: Record<Region, TranslationDictionary> = {
       usBeforeOpenFda: "Portfolio tool built on public",
       usBetweenLinks: "and",
       usAfterRxNorm:
-        "data. Not a substitute for professional medical or pharmaceutical advice.",
+        "data. Automated label-text matching may miss interactions, and the absence of alerts does not mean a combination is safe. Not a substitute for professional medical or pharmaceutical advice.",
       brBeforeAnvisa: "Portfolio tool built on official",
       brBetweenLinks: "bula data (via",
       brAfterPrescri:
-        "). Not a substitute for professional medical or pharmaceutical advice.",
+        "). Automated label-text matching may miss interactions, and the absence of alerts does not mean a combination is safe. Not a substitute for professional medical or pharmaceutical advice.",
       openSourcePrefix: "Open-source project ·",
       viewSourceLink: "View source on GitHub ↗",
     },
@@ -416,7 +421,7 @@ export const translations: Record<Region, TranslationDictionary> = {
         sharedRisk: "Risco aditivo compartilhado",
         crossSensitivity: "Sensibilidade cruzada / histórico",
         incompleteData: "Dados incompletos da ANVISA",
-        noMention: "Nenhuma interação mencionada",
+        noMention: "Nenhuma menção encontrada",
         directTag: "Direta",
         classTag: "Classe",
         therapeuticDuplicationTag: "Duplicidade terapêutica",
@@ -457,10 +462,14 @@ export const translations: Record<Region, TranslationDictionary> = {
         "Não foi possível concluir a verificação cruzada deste par porque a bula da ANVISA para",
       incompletePairAfter: "não está disponível no momento na Prescri API.",
       joinAnd: " e ",
-      noMentionBefore: "Nenhuma interação encontrada entre",
+      noMentionBefore: "Nenhuma menção foi encontrada entre",
       noMentionBetween: "e",
       noMentionAfter:
-        "nas seções analisadas das bulas. Isso não garante que a combinação seja segura — sempre confirme com um médico ou farmacêutico.",
+        "nas seções consultadas das bulas. A busca automatizada de texto pode deixar passar interações (falsos negativos), portanto a ausência de achados não garante que a combinação seja segura — sempre confirme com um médico ou farmacêutico.",
+      zeroMentionsSummaryTitle:
+        "0 menções encontradas nas seções consultadas das bulas",
+      zeroMentionsSummaryBody:
+        "Nenhuma referência cruzada foi detectada entre os medicamentos selecionados nas seções consultadas das bulas. A busca automatizada de texto pode deixar passar interações (falsos negativos), e a ausência de achados não garante que a combinação seja segura — sempre confirme com um médico ou farmacêutico.",
       sourcesHeading: "Fontes oficiais consultadas nesta verificação",
       tableHeaders: {
         medication: "Medicamento (ANVISA)",
@@ -480,11 +489,11 @@ export const translations: Record<Region, TranslationDictionary> = {
       usBeforeOpenFda: "Ferramenta de portfólio baseada em dados públicos da",
       usBetweenLinks: "e",
       usAfterRxNorm:
-        ". Não substitui orientação médica ou farmacêutica profissional.",
+        ". A correspondência automatizada de texto nas bulas pode deixar passar interações, e a ausência de alertas não significa que uma combinação seja segura. Não substitui orientação médica ou farmacêutica profissional.",
       brBeforeAnvisa: "Ferramenta de portfólio baseada em dados oficiais da",
       brBetweenLinks: "em bula (via",
       brAfterPrescri:
-        "). Não substitui orientação médica ou farmacêutica profissional.",
+        "). A correspondência automatizada de texto nas bulas pode deixar passar interações, e a ausência de alertas não significa que uma combinação seja segura. Não substitui orientação médica ou farmacêutica profissional.",
       openSourcePrefix: "Projeto open-source ·",
       viewSourceLink: "Ver código no GitHub ↗",
     },

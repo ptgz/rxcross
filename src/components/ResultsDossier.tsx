@@ -777,6 +777,18 @@ export function ResultsDossier({
           {t.pairwiseHeading}
         </h3>
 
+        {report.summary.totalPairs > 0 && report.summary.pairsWithMentions === 0 && (
+          <div
+            role="status"
+            className="print-card rounded-md border border-border bg-paper/70 px-4 py-3 text-sm text-ink print:bg-white"
+          >
+            <p className="font-medium">{t.zeroMentionsSummaryTitle}</p>
+            <p className="mt-1 max-w-[68ch] text-[13px] leading-relaxed text-muted print:text-ink">
+              {t.zeroMentionsSummaryBody}
+            </p>
+          </div>
+        )}
+
         <div className="space-y-5">
           {filteredPairs.length === 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-paper/60 px-5 py-4 text-sm text-muted">

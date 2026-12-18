@@ -29,7 +29,7 @@ export const metadata: Metadata = {
   description,
   openGraph: {
     type: "website",
-    url: "https://rxcross.ptgz.dev",
+    url: siteUrl,
     siteName: "RxCross",
     title,
     description,

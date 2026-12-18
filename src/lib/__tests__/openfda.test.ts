@@ -147,4 +147,25 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("UPSTREAM_ERROR");
   });
+
+  it("stops sequential fallbacks once the shared 10s timeout budget is exceeded", async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      // First attempt takes 6s (leaving 4s), second attempt takes 5s (exhausting the 10s budget)
+      now += fetchMock.mock.calls.length === 1 ? 6_000 : 5_000;
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinDrug);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(timeoutSpy).toHaveBeenNthCalledWith(1, 8_000);
+    expect(timeoutSpy).toHaveBeenNthCalledWith(2, 4_000);
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("UPSTREAM_ERROR");
+  });
 });

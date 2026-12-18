@@ -1,23 +1,24 @@
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/check/route";
+import * as openfda from "@/lib/openfda";
 
 let ipCounter = 1;
 
-function createCheckRequest(rawBody: string): NextRequest {
-  const ip = `198.51.100.${ipCounter++}`;
+function createCheckRequest(rawBody: string, ip?: string): NextRequest {
+  const clientIp = ip ?? `198.51.100.${ipCounter++}`;
   return new NextRequest("http://localhost:3000/api/check", {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "x-forwarded-for": ip,
+      "x-forwarded-for": clientIp,
     },
     body: rawBody,
   });
 }
 
-function createJsonRequest(payload: unknown): NextRequest {
-  return createCheckRequest(JSON.stringify(payload));
+function createJsonRequest(payload: unknown, ip?: string): NextRequest {
+  return createCheckRequest(JSON.stringify(payload), ip);
 }
 
 describe("POST /api/check input validation", () => {
@@ -140,5 +141,143 @@ describe("POST /api/check input validation", () => {
       expect(response.status).toBe(400);
       expect(data.error).toMatch(/slug/i);
     }
+  });
+});
+
+describe("POST /api/check execution paths", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("returns 200 with a valid interaction report on happy path", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.includes("warfarin")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: "warfarin-set",
+                  openfda: {
+                    generic_name: ["WARFARIN"],
+                    pharm_class_epc: ["Vitamin K Antagonist [EPC]"],
+                  },
+                  drug_interactions: [
+                    "Concomitant use of ibuprofen or other NSAIDs increases bleeding risk.",
+                  ],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+
+      if (url.includes("ibuprofen")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: "ibuprofen-set",
+                  openfda: {
+                    generic_name: ["IBUPROFEN"],
+                    pharm_class_epc: ["Nonsteroidal Anti-inflammatory Drug [EPC]"],
+                  },
+                  drug_interactions: [
+                    "Monitor patients taking warfarin closely for signs of bleeding.",
+                  ],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await POST(
+      createJsonRequest({
+        region: "us",
+        drugs: [
+          { name: "Warfarin", rxcui: "11289" },
+          { name: "Ibuprofen", rxcui: "5640" },
+        ],
+      })
+    );
+    const data = (await response.json()) as {
+      region: string;
+      drugs: Array<{ name: string; found: boolean }>;
+      pairs: Array<{ hasEvidence: boolean; findings: unknown[] }>;
+      summary: { drugsFound: number; pairsWithFindings: number };
+    };
+
+    expect(response.status).toBe(200);
+    expect(data.region).toBe("us");
+    expect(data.drugs).toHaveLength(2);
+    expect(data.summary.drugsFound).toBe(2);
+    expect(data.pairs).toHaveLength(1);
+    expect(data.pairs[0]?.hasEvidence).toBe(true);
+    expect(data.pairs[0]?.findings.length).toBeGreaterThan(0);
+    expect(data.summary.pairsWithFindings).toBe(1);
+  });
+
+  it("returns 503 MISSING_API_KEY when PRESCRI_API_KEY is missing in BR mode", async () => {
+    vi.stubEnv("PRESCRI_API_KEY", "");
+
+    const response = await POST(
+      createJsonRequest({
+        region: "br",
+        drugs: [{ name: "Dipirona" }, { name: "Varfarina" }],
+      })
+    );
+    const data = (await response.json()) as { code?: string; error?: string };
+
+    expect(response.status).toBe(503);
+    expect(data.code).toBe("MISSING_API_KEY");
+    expect(data.error).toMatch(/PRESCRI_API_KEY/);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("returns 429 RATE_LIMITED when exceeding 20 requests per minute from the same IP", async () => {
+    const ip = "203.0.113.88";
+
+    for (let i = 0; i < 20; i++) {
+      const res = await POST(createJsonRequest({ drugs: [] }, ip));
+      expect(res.status).toBe(400);
+    }
+
+    const limitedRes = await POST(createJsonRequest({ drugs: [] }, ip));
+    const data = (await limitedRes.json()) as { code?: string; error?: string };
+
+    expect(limitedRes.status).toBe(429);
+    expect(data.code).toBe("RATE_LIMITED");
+    expect(limitedRes.headers.get("Cache-Control")).toBe("no-store");
+    expect(limitedRes.headers.get("X-RateLimit-Remaining")).toBe("0");
+    expect(Number(limitedRes.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
+  });
+
+  it("returns 502 on unexpected upstream failure", async () => {
+    vi.spyOn(openfda, "fetchOpenFdaLabel").mockRejectedValueOnce(
+      new Error("Unexpected upstream failure")
+    );
+
+    const response = await POST(
+      createJsonRequest({
+        region: "us",
+        drugs: [{ name: "Warfarin" }, { name: "Ibuprofen" }],
+      })
+    );
+    const data = (await response.json()) as { error?: string };
+
+    expect(response.status).toBe(502);
+    expect(data.error).toMatch(/unable to complete/i);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
 });

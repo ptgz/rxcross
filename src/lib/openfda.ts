@@ -5,6 +5,7 @@ import type { DrugLabelRecord, SelectedDrug } from "./types";
 const OPENFDA_BASE_URL = "https://api.fda.gov/drug/label.json";
 const CACHE_TTL_SECONDS = 86400 * 7;
 const FETCH_TIMEOUT_MS = 8000;
+const TOTAL_FETCH_BUDGET_MS = 10_000;
 
 interface OpenFdaLabelResult {
   set_id?: string;
@@ -51,13 +52,14 @@ function buildOpenFdaUrl(searchExpression: string): string {
 }
 
 async function queryOpenFda(
-  searchExpression: string
+  searchExpression: string,
+  timeoutMs: number
 ): Promise<{ status: number; result: OpenFdaLabelResult | null }> {
   const url = buildOpenFdaUrl(searchExpression);
   const response = await fetch(url, {
     headers: { Accept: "application/json" },
     next: { revalidate: CACHE_TTL_SECONDS },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (response.status === 404) {
@@ -109,12 +111,21 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
   searchAttempts.push(`openfda.substance_name:"${baseIngredient || primaryName}"`);
   searchAttempts.push(`openfda.brand_name:"${primaryName}"`);
 
+  const deadline = Date.now() + TOTAL_FETCH_BUDGET_MS;
   let matchedResult: OpenFdaLabelResult | null = null;
   let lastStatus = 404;
+  let budgetExhausted = false;
 
   try {
     for (const expression of searchAttempts) {
-      const { status, result } = await queryOpenFda(expression);
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        budgetExhausted = true;
+        break;
+      }
+
+      const timeoutMs = Math.min(FETCH_TIMEOUT_MS, remainingMs);
+      const { status, result } = await queryOpenFda(expression, timeoutMs);
       lastStatus = status;
 
       if (status === 429) {
@@ -170,7 +181,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
   }
 
   if (!matchedResult) {
-    const isUpstream = lastStatus >= 500;
+    const isUpstream = budgetExhausted || lastStatus >= 500;
     return {
       queryName: drug.name,
       rxcui: drug.rxcui,

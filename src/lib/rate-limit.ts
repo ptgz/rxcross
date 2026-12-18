@@ -22,22 +22,27 @@ const DEFAULT_MAX_ENTRIES = 5_000;
 
 /**
  * Safely extracts the client IP from standard proxy headers.
- * Uses the first IP in `x-forwarded-for`, falls back to `x-real-ip`, and finally `"unknown"`.
+ * Prefers Vercel's platform-set `x-real-ip`, falls back to the rightmost
+ * non-empty proxy-appended entry in `x-forwarded-for`, and finally `"unknown"`.
  */
 export function getClientIp(source: Headers | { headers: Headers }): string {
   const headers = source instanceof Headers ? source : source.headers;
 
-  const forwardedFor = headers.get("x-forwarded-for");
-  if (forwardedFor) {
-    const firstIp = forwardedFor.split(",")[0]?.trim();
-    if (firstIp) {
-      return firstIp;
-    }
-  }
-
   const realIp = headers.get("x-real-ip")?.trim();
   if (realIp) {
     return realIp;
+  }
+
+  const forwardedFor = headers.get("x-forwarded-for");
+  if (forwardedFor) {
+    const entries = forwardedFor
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    const rightmostIp = entries.at(-1);
+    if (rightmostIp) {
+      return rightmostIp;
+    }
   }
 
   return "unknown";

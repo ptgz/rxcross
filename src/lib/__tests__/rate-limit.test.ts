@@ -3,20 +3,27 @@ import { createRateLimiter, getClientIp } from "@/lib/rate-limit";
 
 describe("rate-limit", () => {
   describe("getClientIp", () => {
-    it("extracts the first IP from x-forwarded-for", () => {
+    it("prefers x-real-ip over x-forwarded-for", () => {
       const headers = new Headers({
         "x-forwarded-for": "203.0.113.10, 198.51.100.2",
         "x-real-ip": "192.0.2.1",
       });
-      expect(getClientIp(headers)).toBe("203.0.113.10");
+      expect(getClientIp(headers)).toBe("192.0.2.1");
     });
 
-    it("falls back to x-real-ip when x-forwarded-for is absent or blank", () => {
+    it("falls back to the rightmost non-empty IP in x-forwarded-for to resist leftmost spoofing", () => {
       const headers = new Headers({
-        "x-forwarded-for": "  , 198.51.100.2",
-        "x-real-ip": "192.0.2.55",
+        "x-real-ip": "   ",
+        "x-forwarded-for": "198.51.100.99, 203.0.113.42,  ",
       });
-      expect(getClientIp(headers)).toBe("192.0.2.55");
+      expect(getClientIp(headers)).toBe("203.0.113.42");
+    });
+
+    it("handles a single x-forwarded-for entry when x-real-ip is absent", () => {
+      const headers = new Headers({
+        "x-forwarded-for": "198.51.100.2",
+      });
+      expect(getClientIp(headers)).toBe("198.51.100.2");
     });
 
     it("returns 'unknown' when no IP headers are present", () => {

@@ -445,12 +445,20 @@ function buildDirectSearchTerms(
     }
   };
 
-  addCandidate(drug.name);
-  addCandidate(drug.normalizedName);
+  const addDrugAndParts = (value: string) => {
+    addCandidate(value);
+    for (const part of value.split(/[,/;+]/)) {
+      addCandidate(part);
+    }
+  };
+
+  addDrugAndParts(drug.name);
+  addDrugAndParts(drug.normalizedName);
 
   if (label?.found) {
     for (const generic of label.genericNames) {
-      for (const part of generic.split(/[,/;+]/)) {
+      addCandidate(generic);
+      for (const part of generic.split(/[,/;+]|\s+(?:and|e)\s+/i)) {
         addCandidate(part);
       }
     }

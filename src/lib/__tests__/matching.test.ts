@@ -383,4 +383,79 @@ describe("matching engine", () => {
       expect(pair.matches.some((m) => m.matchType === "cross_sensitivity")).toBe(false);
     });
   });
+
+  describe("MIN multi-ingredient direct matching", () => {
+    it("splits MIN drug names and genericNames (/, and, e) so combination drugs match component mentions", () => {
+      const amoxClav = makeDrug("Amoxicillin / Clavulanate", {
+        rxcui: "197381",
+        normalizedName: "amoxicillin / clavulanate",
+      });
+      const warfarin = makeDrug("Warfarin", { rxcui: "11289" });
+
+      const amoxClavLabel = makeLabel(amoxClav, {}, {
+        genericNames: ["AMOXICILLIN AND CLAVULANATE POTASSIUM"],
+      });
+      const warfarinLabel = makeLabel(warfarin, {
+        drug_interactions: [
+          "Increased INR has been reported in patients receiving amoxicillin or clavulanate potassium concurrently with warfarin.",
+        ],
+      });
+
+      const report = buildInteractionReport(
+        [amoxClav, warfarin],
+        [amoxClavLabel, warfarinLabel],
+        "us"
+      );
+
+      const pair = report.pairs[0];
+      expect(pair.status).toBe("mention_found");
+      expect(pair.matchType).toBe("direct");
+      expect(pair.matches).toHaveLength(1);
+      expect(pair.matches[0].sourceDrugName).toBe("Warfarin");
+      expect(pair.matches[0].targetDrugName).toBe("Amoxicillin / Clavulanate");
+      expect(pair.matches[0].matchedTerms).toEqual(
+        expect.arrayContaining(["amoxicillin", "clavulanate potassium"])
+      );
+
+      // Also verifies drug.name / drug.normalizedName '/' splitting when target label is not found
+      const unfoundAmoxReport = buildInteractionReport(
+        [amoxClav, warfarin],
+        [{ ...amoxClavLabel, found: false, genericNames: [] }, warfarinLabel],
+        "us"
+      );
+      expect(unfoundAmoxReport.pairs[0].status).toBe("mention_found");
+      expect(unfoundAmoxReport.pairs[0].matches[0].matchedTerms).toEqual(
+        expect.arrayContaining(["amoxicillin", "clavulanate"])
+      );
+    });
+
+    it("splits Portuguese 'e' in genericNames for BR combination drugs", () => {
+      const sulfaTrimet = makeDrug("Sulfametoxazol + Trimetoprima", {
+        rxcui: "",
+        slug: "sulfametoxazol-trimetoprima",
+        normalizedName: "sulfametoxazol + trimetoprima",
+      });
+      const varfarina = makeDrug("Varfarina", { rxcui: "", slug: "varfarina" });
+
+      const sulfaLabel = makeLabel(sulfaTrimet, {}, {
+        genericNames: ["Sulfametoxazol e Trimetoprima"],
+      });
+      const varfarinaLabel = makeLabel(varfarina, {
+        drug_interactions: [
+          "A associação com sulfametoxazol potencializa o efeito anticoagulante da varfarina.",
+        ],
+      });
+
+      const report = buildInteractionReport(
+        [sulfaTrimet, varfarina],
+        [sulfaLabel, varfarinaLabel],
+        "br"
+      );
+
+      const pair = report.pairs[0];
+      expect(pair.status).toBe("mention_found");
+      expect(pair.matchType).toBe("direct");
+      expect(pair.matches[0].primaryMatchedTerm.toLowerCase()).toBe("sulfametoxazol");
+    });
+  });
 });

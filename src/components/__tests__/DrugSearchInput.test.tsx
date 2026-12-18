@@ -2,6 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { translations } from "@/lib/i18n";
 import { DrugSearchInput } from "../DrugSearchInput";
 
 function createDeferred<T>() {
@@ -167,6 +168,34 @@ describe("DrugSearchInput", () => {
     expect(alert.textContent).toContain(
       "Drug directory temporarily unavailable (503)"
     );
+    expect(screen.queryByText(/Could not find/i)).toBeNull();
+  });
+
+  it("surfaces networkError for multi-drug +/, batch lookup when fetch rejects instead of not-found notice", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(
+      new TypeError("Failed to fetch")
+    );
+
+    render(
+      <DrugSearchInput
+        region="us"
+        selectedDrugs={[]}
+        maxDrugs={8}
+        onSelect={vi.fn()}
+        onSelectMany={vi.fn()}
+      />
+    );
+
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "warfarin + aspirin" } });
+
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+      await Promise.resolve();
+    });
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe(translations.us.search.networkError);
     expect(screen.queryByText(/Could not find/i)).toBeNull();
   });
 });

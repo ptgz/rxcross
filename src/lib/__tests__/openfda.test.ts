@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildInteractionReport } from "@/lib/interactions";
 import { fetchOpenFdaLabel } from "@/lib/openfda";
 import type { SelectedDrug } from "@/lib/types";
 
@@ -242,9 +243,99 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
       `search=${encodeURIComponent('openfda.generic_name:"vitamin b12 & folate + zinc"')}`
     );
     const parsed = new URL(calledUrl);
-    expect(parsed.searchParams.get("limit")).toBe("1");
+    expect(parsed.searchParams.get("limit")).toBe("5");
     expect(parsed.searchParams.get("search")).toBe(
       'openfda.generic_name:"vitamin b12 & folate + zinc"'
     );
+  });
+
+  it("selects the richest candidate out of limit=5 results instead of an empty first label", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              set_id: "empty-repackager",
+              openfda: { generic_name: ["WARFARIN"] },
+            },
+            {
+              set_id: "partial-otc",
+              openfda: { generic_name: ["WARFARIN"] },
+              warnings: ["Bleeding risk."],
+            },
+            {
+              set_id: "full-rx-label",
+              openfda: {
+                generic_name: ["WARFARIN SODIUM"],
+                pharm_class_epc: ["Vitamin K Antagonist [EPC]"],
+              },
+              drug_interactions: ["Avoid concomitant NSAIDs."],
+              warnings: ["Monitor INR."],
+              contraindications: ["Active bleeding."],
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(warfarinDrug);
+
+    expect(record.found).toBe(true);
+    expect(record.setId).toBe("full-rx-label");
+    expect(record.sections.drug_interactions).toEqual(["Avoid concomitant NSAIDs."]);
+  });
+
+  it("returns found: false (NOT_FOUND) when all 5 clinical sections are empty so pairs become incomplete_data", async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "empty-sections-only",
+                openfda: { generic_name: ["WARFARIN"] },
+                drug_interactions: ["   "],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const warfarinRecord = await fetchOpenFdaLabel(warfarinDrug);
+    expect(warfarinRecord.found).toBe(false);
+    expect(warfarinRecord.errorCode).toBe("NOT_FOUND");
+
+    const ibuprofenDrug: SelectedDrug = {
+      rxcui: "5640",
+      name: "Ibuprofen",
+      normalizedName: "ibuprofen",
+    };
+    const ibuprofenRecord = {
+      ...warfarinRecord,
+      queryName: "Ibuprofen",
+      rxcui: "5640",
+      found: true,
+      errorCode: undefined,
+      sections: {
+        drug_interactions: ["Monitor renal function."],
+        warnings: [],
+        contraindications: [],
+        boxed_warning: [],
+        adverse_reactions: [],
+      },
+    };
+
+    const report = buildInteractionReport(
+      [warfarinDrug, ibuprofenDrug],
+      [warfarinRecord, ibuprofenRecord],
+      "us"
+    );
+    expect(report.pairs[0].status).toBe("incomplete_data");
+    expect(report.pairs[0].missingLabels).toEqual(["Warfarin"]);
   });
 });

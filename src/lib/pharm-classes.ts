@@ -57,6 +57,7 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "pde5 inhibitor",
       "pde5 inhibitors",
       "pde-5 inhibitor",
+      "pde-5 inhibitors",
       "phosphodiesterase type 5",
       "phosphodiesterase-5",
       "phosphodiesterase 5",
@@ -105,10 +106,12 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     duplicationAlert: true,
     matchPatterns: [
       "selective serotonin reuptake inhibitor",
+      "selective serotonin reuptake inhibitors",
       "inibidor seletivo da recaptacao de serotonina",
       "inibidores seletivos da recaptacao de serotonina",
       "isrs",
       "ssri",
+      "ssris",
     ],
     synonyms: [
       "SSRI",
@@ -155,8 +158,11 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "anti-inflamatorio nao esteroide",
       "anti-inflamatorios nao esteroides",
       "antiinflamatorio nao esteroidal",
+      "antiinflamatorios nao esteroidais",
       "aine",
+      "aines",
       "nsaid",
+      "nsaids",
     ],
     synonyms: [
       "NSAID",
@@ -212,10 +218,14 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     duplicationAlert: true,
     matchPatterns: [
       "serotonin and norepinephrine reuptake inhibitor",
+      "serotonin and norepinephrine reuptake inhibitors",
       "serotonin-norepinephrine reuptake inhibitor",
+      "serotonin-norepinephrine reuptake inhibitors",
       "inibidor da recaptacao de serotonina e noradrenalina",
+      "inibidores da recaptacao de serotonina e noradrenalina",
       "irsn",
       "snri",
+      "snris",
     ],
     synonyms: [
       "SNRI",
@@ -240,10 +250,15 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     duplicationAlert: true,
     matchPatterns: [
       "monoamine oxidase inhibitor",
+      "monoamine oxidase inhibitors",
       "inibidor da monoaminoxidase",
+      "inibidores da monoaminoxidase",
       "inibidor da mao",
+      "inibidores da mao",
       "imao",
+      "imaos",
       "maoi",
+      "maois",
     ],
     synonyms: [
       "MAOI",
@@ -269,9 +284,13 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     duplicationAlert: true,
     matchPatterns: [
       "angiotensin converting enzyme inhibitor",
+      "angiotensin converting enzyme inhibitors",
       "inibidor da enzima conversora de angiotensina",
+      "inibidores da enzima conversora de angiotensina",
       "inibidor da eca",
+      "inibidores da eca",
       "ieca",
+      "iecas",
     ],
     synonyms: [
       "ACE inhibitor",
@@ -296,8 +315,11 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     duplicationAlert: true,
     matchPatterns: [
       "angiotensin 2 receptor blocker",
+      "angiotensin 2 receptor blockers",
       "angiotensin ii receptor blocker",
+      "angiotensin ii receptor blockers",
       "angiotensin receptor blocker",
+      "angiotensin receptor blockers",
       "bloqueador do receptor de angiotensina",
       "bloqueadores do receptor de angiotensina",
       "antagonista do receptor de angiotensina",
@@ -339,11 +361,17 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     duplicationAlert: true,
     matchPatterns: [
       "beta-adrenergic blocker",
+      "beta-adrenergic blockers",
       "beta-blocker",
+      "beta-blockers",
       "beta adrenergic blocker",
+      "beta adrenergic blockers",
       "betabloqueador",
+      "betabloqueadores",
       "beta-bloqueador",
+      "beta-bloqueadores",
       "bloqueador beta",
+      "bloqueadores beta",
     ],
     synonyms: [
       "beta-blocker",
@@ -382,7 +410,12 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
   {
     id: "benzodiazepine",
     duplicationAlert: true,
-    matchPatterns: ["benzodiazepine", "benzodiazepinico", "benzodiazepinicos"],
+    matchPatterns: [
+      "benzodiazepine",
+      "benzodiazepines",
+      "benzodiazepinico",
+      "benzodiazepinicos",
+    ],
     synonyms: ["benzodiazepine", "benzodiazepines"],
     ptSynonyms: ["benzodiazepínico", "benzodiazepínicos", "benzodiazepina", "benzodiazepinas"],
     enDrugRoots: [
@@ -411,10 +444,13 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     duplicationAlert: true,
     matchPatterns: [
       "opioid agonist",
+      "opioid agonists",
       "opioid analgesic",
+      "opioid analgesics",
       "opioide",
       "opioides",
       "analgesico opioide",
+      "analgesicos opioides",
     ],
     synonyms: ["opioid", "opioids", "opioid agonist", "opioid analgesics"],
     ptSynonyms: [
@@ -451,9 +487,11 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     duplicationAlert: true,
     matchPatterns: [
       "hmg-coa reductase inhibitor",
+      "hmg-coa reductase inhibitors",
       "estatina",
       "estatinas",
       "inibidor da hmg-coa redutase",
+      "inibidores da hmg-coa redutase",
     ],
     synonyms: [
       "statin",
@@ -491,10 +529,13 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     duplicationAlert: true,
     matchPatterns: [
       "anticoagulant",
+      "anticoagulants",
       "vitamin k antagonist",
+      "vitamin k antagonists",
       "anticoagulante",
       "anticoagulantes",
       "antagonista da vitamina k",
+      "antagonistas da vitamina k",
     ],
     synonyms: [
       "anticoagulant",
@@ -539,11 +580,13 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     duplicationAlert: false,
     matchPatterns: [
       "corticosteroid",
+      "corticosteroids",
       "corticosteroide",
       "corticosteroides",
       "corticoide",
       "corticoides",
       "glicocorticoide",
+      "glicocorticoides",
     ],
     synonyms: ["corticosteroid", "corticosteroids"],
     ptSynonyms: [
@@ -578,10 +621,13 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     duplicationAlert: true,
     matchPatterns: [
       "proton pump inhibitor",
+      "proton pump inhibitors",
       "inibidor da bomba de protons",
       "inibidores da bomba de protons",
       "ibp",
+      "ibps",
       "ppi",
+      "ppis",
     ],
     synonyms: [
       "PPI",
@@ -661,7 +707,7 @@ export function inferPortuguesePharmClasses(names: string[]): string[] {
   for (const rule of PHARM_CLASS_SYNONYMS) {
     if (!rule.ptDrugRoots || rule.ptDrugRoots.length === 0) continue;
     const matched = foldedNames.some((name) =>
-      rule.ptDrugRoots!.some((root) => name.includes(root))
+      rule.ptDrugRoots!.some((root) => matchesDrugRoot(name, root))
     );
     if (matched) {
       inferred.add(rule.ptClassName);
@@ -691,7 +737,7 @@ export function getClassSearchTermGroups(
     }
 
     for (const rule of PHARM_CLASS_SYNONYMS) {
-      if (rule.matchPatterns.some((pattern) => foldedClass.includes(pattern))) {
+      if (rule.matchPatterns.some((pattern) => matchesDrugRoot(foldedClass, pattern))) {
         const list = region === "br" ? rule.ptSynonyms : rule.synonyms;
         for (const synonym of list) {
           termSet.add(synonym);
@@ -743,7 +789,7 @@ export function identifyCuratedPharmClasses(
     if (!rule.duplicationAlert || seen.has(rule.id)) continue;
 
     const matchedByClass = foldedClasses.some((cls) =>
-      rule.matchPatterns.some((pattern) => cls.includes(pattern))
+      rule.matchPatterns.some((pattern) => matchesDrugRoot(cls, pattern))
     );
 
     const allRoots = [

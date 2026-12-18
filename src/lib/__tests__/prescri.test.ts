@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildInteractionReport } from "@/lib/interactions";
 import { fetchPrescriBula } from "@/lib/prescri";
 import type { SelectedDrug } from "@/lib/types";
 
@@ -159,5 +160,55 @@ describe("prescri client (fetchPrescriBula)", () => {
 
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("RATE_LIMITED");
+  });
+
+  it("returns found: false (NOT_FOUND) when a Prescri bula has all 5 clinical sections empty", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          dados: {
+            principio: { nome: "Varfarina" },
+            secoes: [{ codigo: "posologia", conteudo: "Tomar 1 comprimido ao dia." }],
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const varfarinaRecord = await fetchPrescriBula(sampleDrug);
+
+    expect(varfarinaRecord.found).toBe(false);
+    expect(varfarinaRecord.errorCode).toBe("NOT_FOUND");
+
+    const losartanaDrug: SelectedDrug = {
+      rxcui: "",
+      slug: "losartana",
+      name: "Losartana",
+      normalizedName: "losartana",
+    };
+    const report = buildInteractionReport(
+      [sampleDrug, losartanaDrug],
+      [
+        varfarinaRecord,
+        {
+          ...varfarinaRecord,
+          queryName: "Losartana",
+          slug: "losartana",
+          found: true,
+          errorCode: undefined,
+          sections: {
+            drug_interactions: ["Monitorar pressão arterial."],
+            warnings: [],
+            contraindications: [],
+            boxed_warning: [],
+            adverse_reactions: [],
+          },
+        },
+      ],
+      "br"
+    );
+    expect(report.pairs[0].status).toBe("incomplete_data");
+    expect(report.pairs[0].missingLabels).toEqual(["Varfarina"]);
   });
 });

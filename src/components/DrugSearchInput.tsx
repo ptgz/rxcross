@@ -248,7 +248,7 @@ export function DrugSearchInput({
             return {
               term,
               drug: null as SelectedDrug | null,
-              apiError: null as string | null,
+              apiError: t.networkError,
             };
           }
         })

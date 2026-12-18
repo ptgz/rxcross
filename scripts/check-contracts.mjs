@@ -370,10 +370,12 @@ async function run() {
       "POST /api/check (BR): summary.rateLimited must be false"
     );
     assert(
-      !data.drugs.some(
-        (d) => d.errorCode === "MISSING_API_KEY" || d.errorCode === "UPSTREAM_ERROR"
-      ),
-      "POST /api/check (BR): unexpected MISSING_API_KEY or UPSTREAM_ERROR on drugs"
+      data.summary.drugsNotFound === 0,
+      `POST /api/check (BR): expected 0 drugsNotFound, got ${data.summary.drugsNotFound}`
+    );
+    assert(
+      data.drugs.every((d) => d.foundInOpenFda === true && !d.errorCode),
+      "POST /api/check (BR): expected all drugs found in ANVISA/Prescri without errorCode"
     );
 
     return `status=${data.pairs[0].status}, matches=${data.pairs[0].matches.length}`;

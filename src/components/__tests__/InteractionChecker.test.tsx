@@ -2,6 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { translations } from "@/lib/i18n";
 import type { CheckInteractionsResponse } from "@/lib/types";
 import { InteractionChecker } from "../InteractionChecker";
 
@@ -104,7 +105,12 @@ describe("InteractionChecker", () => {
       await Promise.resolve();
     });
 
-    expect(screen.queryByText("Interaction Analysis")).toBeNull();
+    expect(
+      screen.queryByRole("region", {
+        name: "Drug label cross-reference results",
+      })
+    ).toBeNull();
+    expect(screen.queryByText("Cross-reference dossier")).toBeNull();
   });
 
   it("surfaces the specific 429 RATE_LIMITED error message instead of the generic fallback", async () => {
@@ -131,7 +137,7 @@ describe("InteractionChecker", () => {
       "Rate limit exceeded. Please wait before retrying."
     );
     expect(alert.textContent).not.toContain(
-      "Unable to run interaction check right now."
+      translations.us.checker.apiErrorFallback
     );
   });
 
@@ -157,6 +163,85 @@ describe("InteractionChecker", () => {
 
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toBe("Drug lookup service unavailable (503)");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("clears a stale dossier and aborts in-flight checks when adding a new drug", async () => {
+    vi.useFakeTimers();
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url === "/api/check") {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => makeReportFixture(),
+        } as Response);
+      }
+      if (url.startsWith("/api/drugs?")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            suggestions: [
+              {
+                rxcui: "1191",
+                name: "Aspirin",
+                normalizedName: "aspirin",
+                displayLabel: "Aspirin",
+              },
+            ],
+          }),
+        } as Response);
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    render(<InteractionChecker region="us" />);
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /Warfarin \+ Ibuprofen/i })
+      );
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("Cross-reference dossier")).toBeTruthy();
+
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "aspirin" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Aspirin/i }));
+
+    expect(screen.queryByText("Cross-reference dossier")).toBeNull();
+    expect(
+      screen.queryByRole("region", {
+        name: "Drug label cross-reference results",
+      })
+    ).toBeNull();
+  });
+
+  it("surfaces networkError during URL hydration when fetch rejects instead of unmatched-drug status", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/?region=us&drugs=warfarin,ibuprofen"
+    );
+
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(
+      new TypeError("Failed to fetch")
+    );
+
+    await act(async () => {
+      render(<InteractionChecker region="us" />);
+      await Promise.resolve();
+    });
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe(translations.us.checker.networkError);
     expect(screen.queryByRole("status")).toBeNull();
   });
 });

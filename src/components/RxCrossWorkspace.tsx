@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { resolveDrugsForRegion } from "@/lib/drug-aliases";
 import { translations } from "@/lib/i18n";
@@ -39,8 +39,17 @@ export function RxCrossWorkspace({
   const [regionSwitchError, setRegionSwitchError] = useState<string | null>(
     null
   );
+  const regionSwitchAbortRef = useRef<AbortController | null>(null);
   const clearRegionSwitchError = useCallback(() => {
     setRegionSwitchError(null);
+  }, []);
+  const clearPendingHandoff = useCallback(() => {
+    setPendingHandoff(null);
+  }, []);
+  const cancelRegionSwitch = useCallback(() => {
+    regionSwitchAbortRef.current?.abort();
+    regionSwitchAbortRef.current = null;
+    setIsSwitchingRegion(false);
   }, []);
   const region = useSyncExternalStore(
     subscribeRegion,
@@ -57,46 +66,73 @@ export function RxCrossWorkspace({
     document.documentElement.lang = t.lang;
   }, [t.lang]);
 
-  async function handleRegionChange(nextRegion: Region) {
-    if (nextRegion === region || isSwitchingRegion) return;
-
-    setRegionSwitchError(null);
-
-    if (activeDrugs.length === 0) {
+  useEffect(() => {
+    const handlePopState = () => {
       setPendingHandoff(null);
-      replaceShareUrl(nextRegion, []);
-      window.dispatchEvent(new Event(REGION_CHANGE_EVENT));
-      return;
-    }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+      regionSwitchAbortRef.current?.abort();
+    };
+  }, []);
 
-    setIsSwitchingRegion(true);
-    try {
-      const { drugs, unmatchedTerms, firstApiError } =
-        await resolveDrugsForRegion(activeDrugs, nextRegion);
+  const handleRegionChange = useCallback(
+    async (nextRegion: Region, sourceDrugsOverride?: SelectedDrug[]) => {
+      if (nextRegion === region || isSwitchingRegion) return;
 
-      if (drugs.length === 0 && firstApiError) {
-        setRegionSwitchError(firstApiError);
+      setRegionSwitchError(null);
+      const drugsToResolve = sourceDrugsOverride ?? activeDrugs;
+
+      if (drugsToResolve.length === 0) {
+        setPendingHandoff(null);
+        replaceShareUrl(nextRegion, []);
+        window.dispatchEvent(new Event(REGION_CHANGE_EVENT));
         return;
       }
 
-      handleRegionFallback({
-        targetRegion: nextRegion,
-        drugs,
-        unmatchedTerms,
-      });
-    } catch {
-      setRegionSwitchError(t.checker.networkError);
-    } finally {
-      setIsSwitchingRegion(false);
-    }
-  }
+      regionSwitchAbortRef.current?.abort();
+      const controller = new AbortController();
+      regionSwitchAbortRef.current = controller;
+      setIsSwitchingRegion(true);
 
-  function handleRegionFallback(handoff: RegionFallbackHandoff) {
-    setRegionSwitchError(null);
-    setPendingHandoff(handoff);
-    replaceShareUrl(handoff.targetRegion, handoff.drugs);
-    window.dispatchEvent(new Event(REGION_CHANGE_EVENT));
-  }
+      try {
+        const { drugs, unmatchedTerms, firstApiError, hadNetworkError } =
+          await resolveDrugsForRegion(
+            drugsToResolve,
+            nextRegion,
+            controller.signal
+          );
+
+        if (controller.signal.aborted) return;
+
+        if (drugs.length === 0 && (firstApiError || hadNetworkError)) {
+          setRegionSwitchError(firstApiError ?? t.checker.networkError);
+          return;
+        }
+
+        setRegionSwitchError(null);
+        setPendingHandoff({
+          targetRegion: nextRegion,
+          drugs,
+          unmatchedTerms,
+        });
+        replaceShareUrl(nextRegion, drugs);
+        window.dispatchEvent(new Event(REGION_CHANGE_EVENT));
+      } catch (err) {
+        if ((err as Error).name === "AbortError" || controller.signal.aborted) {
+          return;
+        }
+        setRegionSwitchError(t.checker.networkError);
+      } finally {
+        if (regionSwitchAbortRef.current === controller) {
+          regionSwitchAbortRef.current = null;
+          setIsSwitchingRegion(false);
+        }
+      }
+    },
+    [activeDrugs, isSwitchingRegion, region, t.checker.networkError]
+  );
 
   return (
     <div className="min-h-screen pb-24 print:min-h-0 print:pb-0">
@@ -164,7 +200,11 @@ export function RxCrossWorkspace({
           key={region}
           region={region}
           initialHandoff={pendingHandoff}
-          onRegionFallback={handleRegionFallback}
+          onHandoffConsumed={clearPendingHandoff}
+          onRequestRegionSwitch={(targetRegion, sourceDrugs) =>
+            void handleRegionChange(targetRegion, sourceDrugs)
+          }
+          onCancelRegionSwitch={cancelRegionSwitch}
           onSelectedDrugsChange={setActiveDrugs}
           isExternalSwitchingRegion={isSwitchingRegion}
           externalError={regionSwitchError}

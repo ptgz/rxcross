@@ -82,7 +82,7 @@ function buildEmptyLabelRecord(
 function buildOpenFdaUrl(searchExpression: string): string {
   const queryParts = [
     `search=${encodeURIComponent(searchExpression)}`,
-    "limit=1",
+    "limit=5",
   ];
 
   const apiKey = process.env.OPENFDA_API_KEY?.trim();
@@ -91,6 +91,81 @@ function buildOpenFdaUrl(searchExpression: string): string {
   }
 
   return `${OPENFDA_BASE_URL}?${queryParts.join("&")}`;
+}
+
+function cleanTextArray(values?: string[]): string[] {
+  if (!Array.isArray(values)) return [];
+  return values
+    .map((entry) => entry.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+function scoreClinicalSections(result: OpenFdaLabelResult): {
+  sectionCount: number;
+  hasInteractions: boolean;
+  totalChars: number;
+} {
+  const interactions = cleanTextArray(result.drug_interactions);
+  const warnings = [
+    ...cleanTextArray(result.warnings),
+    ...cleanTextArray(result.warnings_and_cautions),
+  ];
+  const contraindications = cleanTextArray(result.contraindications);
+  const boxedWarning = cleanTextArray(result.boxed_warning);
+  const adverseReactions = cleanTextArray(result.adverse_reactions);
+
+  const buckets = [
+    interactions,
+    warnings,
+    contraindications,
+    boxedWarning,
+    adverseReactions,
+  ];
+  let sectionCount = 0;
+  let totalChars = 0;
+
+  for (const bucket of buckets) {
+    if (bucket.length > 0) {
+      sectionCount += 1;
+      for (const entry of bucket) {
+        totalChars += entry.length;
+      }
+    }
+  }
+
+  return {
+    sectionCount,
+    hasInteractions: interactions.length > 0,
+    totalChars,
+  };
+}
+
+function selectBestOpenFdaResult(
+  results?: OpenFdaLabelResult[]
+): OpenFdaLabelResult | null {
+  if (!Array.isArray(results) || results.length === 0) return null;
+
+  let best: OpenFdaLabelResult | null = null;
+  let bestScore = { sectionCount: -1, hasInteractions: false, totalChars: -1 };
+
+  for (const candidate of results) {
+    const score = scoreClinicalSections(candidate);
+    const isBetter =
+      score.sectionCount > bestScore.sectionCount ||
+      (score.sectionCount === bestScore.sectionCount &&
+        score.hasInteractions &&
+        !bestScore.hasInteractions) ||
+      (score.sectionCount === bestScore.sectionCount &&
+        score.hasInteractions === bestScore.hasInteractions &&
+        score.totalChars > bestScore.totalChars);
+
+    if (isBetter) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+
+  return best;
 }
 
 async function queryOpenFda(
@@ -119,15 +194,8 @@ async function queryOpenFda(
   const data = (await response.json()) as OpenFdaResponse;
   return {
     status: 200,
-    result: data.results?.[0] ?? null,
+    result: selectBestOpenFdaResult(data.results),
   };
-}
-
-function cleanTextArray(values?: string[]): string[] {
-  if (!Array.isArray(values)) return [];
-  return values
-    .map((entry) => entry.replace(/\s+/g, " ").trim())
-    .filter(Boolean);
 }
 
 /**
@@ -197,7 +265,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
         hadUpstreamError = true;
       }
 
-      if (result) {
+      if (result && scoreClinicalSections(result).sectionCount > 0) {
         matchedResult = result;
         break;
       }

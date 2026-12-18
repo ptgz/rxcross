@@ -581,6 +581,20 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
   }
 
   const sections = parseBulaSections(bula);
+  const hasAnyClinicalSection =
+    sections.drug_interactions.length > 0 ||
+    sections.warnings.length > 0 ||
+    sections.contraindications.length > 0 ||
+    sections.boxed_warning.length > 0 ||
+    (sections.adverse_reactions?.length ?? 0) > 0;
+
+  if (!hasAnyClinicalSection) {
+    return emptyLabelRecord(
+      drug,
+      "NOT_FOUND",
+      `No structured clinical sections found in ANVISA bula for "${drug.name}".`
+    );
+  }
 
   const principioObj = asRecord(bula.principio);
   const bulaFonteObj = asRecord(bula.bula_fonte);

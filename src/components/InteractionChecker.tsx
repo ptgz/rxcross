@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { resolveDrugsForRegion } from "@/lib/drug-aliases";
 import { translations } from "@/lib/i18n";
 import {
   isSameSelectedDrug,
@@ -112,7 +111,12 @@ export interface RegionFallbackHandoff {
 interface InteractionCheckerProps {
   region: Region;
   initialHandoff?: RegionFallbackHandoff | null;
-  onRegionFallback?: (handoff: RegionFallbackHandoff) => void;
+  onHandoffConsumed?: () => void;
+  onRequestRegionSwitch?: (
+    targetRegion: Region,
+    sourceDrugs: SelectedDrug[]
+  ) => void;
+  onCancelRegionSwitch?: () => void;
   onSelectedDrugsChange?: (drugs: SelectedDrug[]) => void;
   isExternalSwitchingRegion?: boolean;
   externalError?: string | null;
@@ -122,7 +126,9 @@ interface InteractionCheckerProps {
 export function InteractionChecker({
   region,
   initialHandoff,
-  onRegionFallback,
+  onHandoffConsumed,
+  onRequestRegionSwitch,
+  onCancelRegionSwitch,
   onSelectedDrugsChange,
   isExternalSwitchingRegion = false,
   externalError = null,
@@ -137,7 +143,6 @@ export function InteractionChecker({
   const [report, setReport] = useState<CheckInteractionsResponse | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const [isHydratingFromUrl, setIsHydratingFromUrl] = useState(false);
-  const [isSwitchingRegion, setIsSwitchingRegion] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [urlWarning, setUrlWarning] = useState<string | null>(() =>
     handoff && handoff.unmatchedTerms.length > 0
@@ -159,20 +164,33 @@ export function InteractionChecker({
   }, []);
 
   useEffect(() => {
+    if (handoff) {
+      onHandoffConsumed?.();
+    }
+  }, [handoff, onHandoffConsumed]);
+
+  useEffect(() => {
     onSelectedDrugsChange?.(selectedDrugs);
   }, [selectedDrugs, onSelectedDrugsChange]);
 
   function handleAddDrugs(drugsToAdd: SelectedDrug[]) {
-    if (drugsToAdd.length === 0) return;
-    setSelectedDrugs((prev) => {
-      const next = [...prev];
-      for (const drug of drugsToAdd) {
-        if (next.length >= MAX_DRUGS) break;
-        if (next.some((d) => isSameSelectedDrug(d, drug))) continue;
-        next.push(drug);
-      }
-      return next;
-    });
+    if (drugsToAdd.length === 0 || selectedDrugs.length >= MAX_DRUGS) return;
+
+    const next = [...selectedDrugs];
+    for (const drug of drugsToAdd) {
+      if (next.length >= MAX_DRUGS) break;
+      if (next.some((d) => isSameSelectedDrug(d, drug))) continue;
+      next.push(drug);
+    }
+
+    if (next.length === selectedDrugs.length) return;
+
+    checkAbortRef.current?.abort();
+    checkAbortRef.current = null;
+    setIsChecking(false);
+    onCancelRegionSwitch?.();
+    setSelectedDrugs(next);
+    setReport(null);
     setErrorMessage(null);
     onClearExternalError?.();
     setUrlWarning(null);
@@ -186,6 +204,7 @@ export function InteractionChecker({
     checkAbortRef.current?.abort();
     checkAbortRef.current = null;
     setIsChecking(false);
+    onCancelRegionSwitch?.();
     setSelectedDrugs((prev) =>
       prev.filter((d) => d.normalizedName !== normalizedName)
     );
@@ -199,6 +218,7 @@ export function InteractionChecker({
     checkAbortRef.current?.abort();
     checkAbortRef.current = null;
     setIsChecking(false);
+    onCancelRegionSwitch?.();
     setSelectedDrugs([]);
     setReport(null);
     setErrorMessage(null);
@@ -354,7 +374,7 @@ export function InteractionChecker({
               return {
                 term,
                 drug: null as SelectedDrug | null,
-                apiError: null as string | null,
+                apiError: t.networkError,
               };
             }
           })
@@ -412,8 +432,8 @@ export function InteractionChecker({
     };
   }, [handoff, region, runCheck, t]);
 
-  async function handleRegionFallback(targetRegion: Region) {
-    if (!onRegionFallback || isSwitchingRegion) return;
+  function handleRegionFallback(targetRegion: Region) {
+    if (!onRequestRegionSwitch || isExternalSwitchingRegion) return;
 
     const sourceDrugs: SelectedDrug[] =
       selectedDrugs.length > 0
@@ -427,29 +447,9 @@ export function InteractionChecker({
 
     if (sourceDrugs.length === 0) return;
 
-    setIsSwitchingRegion(true);
     setErrorMessage(null);
     onClearExternalError?.();
-
-    try {
-      const { drugs, unmatchedTerms, firstApiError } =
-        await resolveDrugsForRegion(sourceDrugs, targetRegion);
-
-      if (drugs.length === 0 && firstApiError) {
-        setErrorMessage(firstApiError);
-        setIsSwitchingRegion(false);
-        return;
-      }
-
-      onRegionFallback({
-        targetRegion,
-        drugs,
-        unmatchedTerms,
-      });
-    } catch {
-      setErrorMessage(t.networkError);
-      setIsSwitchingRegion(false);
-    }
+    onRequestRegionSwitch(targetRegion, sourceDrugs);
   }
 
   function handleRunExample(exampleDrugs: SelectedDrug[]) {
@@ -458,7 +458,7 @@ export function InteractionChecker({
     void runCheck(exampleDrugs);
   }
 
-  const switchingRegion = isSwitchingRegion || isExternalSwitchingRegion;
+  const switchingRegion = isExternalSwitchingRegion;
   const isBusy = isChecking || isHydratingFromUrl || switchingRegion;
   const canCheck = selectedDrugs.length >= 2 && !isBusy;
   const displayedError = errorMessage ?? externalError;
@@ -612,7 +612,9 @@ export function InteractionChecker({
         <ResultsDossier
           key={`${region}-${report.checkedAt}`}
           report={report}
-          onRegionFallback={onRegionFallback ? handleRegionFallback : undefined}
+          onRegionFallback={
+            onRequestRegionSwitch ? handleRegionFallback : undefined
+          }
           isSwitchingRegion={switchingRegion}
         />
       )}

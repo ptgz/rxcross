@@ -206,6 +206,7 @@ export interface RegionDrugResolutionResult {
   drugs: SelectedDrug[];
   unmatchedTerms: string[];
   firstApiError: string | null;
+  hadNetworkError: boolean;
 }
 
 /**
@@ -214,7 +215,8 @@ export interface RegionDrugResolutionResult {
  */
 export async function resolveDrugsForRegion(
   sourceDrugs: SelectedDrug[],
-  targetRegion: Region
+  targetRegion: Region,
+  signal?: AbortSignal
 ): Promise<RegionDrugResolutionResult> {
   const lookups = await Promise.all(
     sourceDrugs.map(async (drug) => {
@@ -223,11 +225,17 @@ export async function resolveDrugsForRegion(
         targetRegion
       );
       let apiError: string | null = null;
+      let hadNetworkError = false;
 
       for (const candidate of candidates) {
+        if (signal?.aborted) {
+          throw new DOMException("The operation was aborted.", "AbortError");
+        }
+
         try {
           const res = await fetch(
-            `/api/drugs?q=${encodeURIComponent(candidate)}&region=${targetRegion}`
+            `/api/drugs?q=${encodeURIComponent(candidate)}&region=${targetRegion}`,
+            { signal }
           );
           const data = (await res.json()) as {
             suggestions?: DrugSuggestion[];
@@ -253,10 +261,14 @@ export async function resolveDrugsForRegion(
                 normalizedName: best.normalizedName,
               } as SelectedDrug,
               apiError: null,
+              hadNetworkError: false,
             };
           }
-        } catch {
-          // Try next candidate
+        } catch (err) {
+          if ((err as Error).name === "AbortError" || signal?.aborted) {
+            throw err;
+          }
+          hadNetworkError = true;
         }
       }
 
@@ -264,6 +276,7 @@ export async function resolveDrugsForRegion(
         term: drug.name,
         drug: null as SelectedDrug | null,
         apiError,
+        hadNetworkError,
       };
     })
   );
@@ -271,13 +284,19 @@ export async function resolveDrugsForRegion(
   const resolved: SelectedDrug[] = [];
   const unmatchedTerms: string[] = [];
   let firstApiError: string | null = null;
+  let hadNetworkError = false;
 
   for (const item of lookups) {
     if (item.apiError && !firstApiError) {
       firstApiError = item.apiError;
     }
+    if (item.hadNetworkError) {
+      hadNetworkError = true;
+    }
     if (!item.drug) {
-      unmatchedTerms.push(item.term);
+      if (!item.apiError && !item.hadNetworkError) {
+        unmatchedTerms.push(item.term);
+      }
       continue;
     }
     const isDuplicate = resolved.some(
@@ -300,5 +319,6 @@ export async function resolveDrugsForRegion(
     drugs: resolved,
     unmatchedTerms,
     firstApiError,
+    hadNetworkError,
   };
 }

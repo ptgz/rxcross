@@ -182,10 +182,19 @@ export async function searchRxNormDrugs(query: string): Promise<DrugSuggestion[]
   )}&maxEntries=25`;
 
   // Query both RxNorm endpoints in parallel (cached 7d via Next.js fetch cache)
-  const [drugsData, approxData] = await Promise.all([
+  const [drugsOutcome, approxOutcome] = await Promise.allSettled([
     fetchRxNormJson<RxNormDrugsResponse>(drugsUrl),
     fetchRxNormJson<RxNormApproximateResponse>(approxUrl),
   ]);
+
+  if (drugsOutcome.status === "rejected" && approxOutcome.status === "rejected") {
+    throw drugsOutcome.reason;
+  }
+
+  const drugsData =
+    drugsOutcome.status === "fulfilled" ? drugsOutcome.value : null;
+  const approxData =
+    approxOutcome.status === "fulfilled" ? approxOutcome.value : null;
 
   const seenNormalized = new Set<string>();
   const collected: DrugSuggestion[] = [];

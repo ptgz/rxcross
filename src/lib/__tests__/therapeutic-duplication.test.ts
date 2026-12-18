@@ -3,6 +3,7 @@ import { translations } from "@/lib/i18n";
 import { buildInteractionReport } from "@/lib/interactions";
 import {
   getClassSearchTermGroups,
+  identifyCuratedPharmClasses,
   inferPortuguesePharmClasses,
 } from "@/lib/pharm-classes";
 import type { DrugLabelRecord, SelectedDrug } from "@/lib/types";
@@ -245,5 +246,21 @@ describe("PDE5 class coverage & therapeutic duplication", () => {
     expect(translations.br.results.noMentionAfter).toContain(
       "não garante que a combinação seja segura"
     );
+  });
+
+  it("enforces word boundaries so substring traps like 'apomorfina' and 'Antimigraine' are not misclassified", () => {
+    expect(inferPortuguesePharmClasses(["Apomorfina", "Cloridrato de Apomorfina"])).toEqual([]);
+    expect(
+      identifyCuratedPharmClasses(["Apomorfina"], [], "br")
+    ).toEqual([]);
+
+    expect(
+      identifyCuratedPharmClasses(["Sumatriptan"], ["Antimigraine Agent"], "us")
+    ).toEqual([]);
+
+    const antimigraineGroups = getClassSearchTermGroups(["Antimigraine Agent"], "us");
+    expect(antimigraineGroups).toEqual([
+      { className: "Antimigraine Agent", terms: ["Antimigraine Agent"] },
+    ]);
   });
 });

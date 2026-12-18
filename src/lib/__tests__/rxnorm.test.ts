@@ -212,4 +212,34 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
 
     await expect(searchRxNormDrugs("warfarin")).rejects.toThrow(/aborted/i);
   });
+
+  it("returns results when only one of /drugs.json or /approximateTerm.json fails", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/drugs.json")) {
+        return Promise.resolve(
+          jsonResponse({
+            drugGroup: {
+              conceptGroup: [
+                {
+                  tty: "IN",
+                  conceptProperties: [
+                    { rxcui: "11289", name: "warfarin", tty: "IN" },
+                  ],
+                },
+              ],
+            },
+          })
+        );
+      }
+      if (url.includes("/approximateTerm.json")) {
+        return Promise.resolve(new Response(null, { status: 503 }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const results = await searchRxNormDrugs("warfarin");
+    expect(results.map((r) => r.normalizedName)).toEqual(["warfarin"]);
+  });
 });

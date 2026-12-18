@@ -18,12 +18,12 @@ function makeDrug(
   overrides: Partial<SelectedDrug> = {}
 ): SelectedDrug {
   const normalized = name.toLowerCase();
-  return {
+  return Object.freeze({
     rxcui: overrides.rxcui ?? `rxcui-${normalized}`,
     name,
     normalizedName: overrides.normalizedName ?? normalized,
     ...overrides,
-  };
+  });
 }
 
 function makeLabel(
@@ -31,26 +31,29 @@ function makeLabel(
   sections: Partial<DrugLabelRecord["sections"]> = {},
   overrides: Partial<DrugLabelRecord> = {}
 ): DrugLabelRecord {
-  return {
+  const mergedSections = overrides.sections ?? sections;
+  const frozenSections = Object.freeze({
+    drug_interactions: Object.freeze([...(mergedSections.drug_interactions ?? [])]) as string[],
+    warnings: Object.freeze([...(mergedSections.warnings ?? [])]) as string[],
+    contraindications: Object.freeze([...(mergedSections.contraindications ?? [])]) as string[],
+    boxed_warning: Object.freeze([...(mergedSections.boxed_warning ?? [])]) as string[],
+    adverse_reactions: Object.freeze([...(mergedSections.adverse_reactions ?? [])]) as string[],
+  });
+
+  return Object.freeze({
     queryName: drug.name,
     rxcui: drug.rxcui,
     found: true,
-    genericNames: [drug.normalizedName],
-    brandNames: [],
-    pharmClasses: [],
     setId: `set-${drug.normalizedName}`,
     dailyMedUrl: `https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=${drug.normalizedName}`,
     hasBoxedWarning: false,
     boxedWarningText: null,
-    sections: {
-      drug_interactions: sections.drug_interactions ?? [],
-      warnings: sections.warnings ?? [],
-      contraindications: sections.contraindications ?? [],
-      boxed_warning: sections.boxed_warning ?? [],
-      adverse_reactions: sections.adverse_reactions ?? [],
-    },
     ...overrides,
-  };
+    genericNames: Object.freeze([...(overrides.genericNames ?? [drug.normalizedName])]) as string[],
+    brandNames: Object.freeze([...(overrides.brandNames ?? [])]) as string[],
+    pharmClasses: Object.freeze([...(overrides.pharmClasses ?? [])]) as string[],
+    sections: frozenSections,
+  });
 }
 
 describe("matching engine", () => {

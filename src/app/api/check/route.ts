@@ -11,11 +11,12 @@ interface ValidatedDrugInput {
   rxcui?: string;
   slug?: string;
   name: string;
-  normalizedName?: string;
+  normalizedName: string;
 }
 
 const MAX_DRUGS_PER_CHECK = 8;
 const MAX_DRUG_FIELD_LENGTH = 100;
+const MAX_REQUEST_BODY_BYTES = 16 * 1024;
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 
 const checkRateLimiter = createRateLimiter({
@@ -85,16 +86,101 @@ function validateDrugItem(
     };
   }
 
+  const trimmedNormalizedName =
+    typeof item.normalizedName === "string" ? item.normalizedName.trim() : "";
+  const normalizedName = normalizeDrugName(
+    trimmedNormalizedName || trimmedName
+  ).toLowerCase();
+
   return {
     ok: true,
     value: {
       name: trimmedName,
-      normalizedName:
-        typeof item.normalizedName === "string" ? item.normalizedName.trim() : undefined,
+      normalizedName,
       rxcui: trimmedRxcui || undefined,
       slug: trimmedSlug || undefined,
     },
   };
+}
+
+type BodyReadResult =
+  | { ok: true; value: unknown }
+  | { ok: false; status: 400 | 413; error: string };
+
+async function readJsonBodyWithLimit(
+  request: NextRequest,
+  maxBytes: number
+): Promise<BodyReadResult> {
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      return {
+        ok: false,
+        status: 413,
+        error: "Request body is too large.",
+      };
+    }
+  }
+
+  let rawText: string;
+  try {
+    if (request.body) {
+      const reader = request.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          return {
+            ok: false,
+            status: 413,
+            error: "Request body is too large.",
+          };
+        }
+        chunks.push(value);
+      }
+
+      const combined = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      rawText = new TextDecoder().decode(combined);
+    } else {
+      rawText = await request.text();
+      if (new TextEncoder().encode(rawText).byteLength > maxBytes) {
+        return {
+          ok: false,
+          status: 413,
+          error: "Request body is too large.",
+        };
+      }
+    }
+  } catch {
+    return {
+      ok: false,
+      status: 400,
+      error: "Invalid request body. Send a JSON payload with a list of drugs.",
+    };
+  }
+
+  try {
+    return { ok: true, value: JSON.parse(rawText) as unknown };
+  } catch {
+    return {
+      ok: false,
+      status: 400,
+      error: "Invalid request body. Send a JSON payload with a list of drugs.",
+    };
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -116,16 +202,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: unknown;
-
-  try {
-    body = await request.json();
-  } catch {
+  const parsedBody = await readJsonBodyWithLimit(request, MAX_REQUEST_BODY_BYTES);
+  if (!parsedBody.ok) {
     return NextResponse.json(
-      { error: "Invalid request body. Send a JSON payload with a list of drugs." },
-      { status: 400, headers: NO_STORE_HEADERS }
+      { error: parsedBody.error },
+      { status: parsedBody.status, headers: NO_STORE_HEADERS }
     );
   }
+  const body = parsedBody.value;
 
   if (!isPlainObject(body)) {
     return NextResponse.json(
@@ -196,10 +280,7 @@ export async function POST(request: NextRequest) {
   // Normalize and deduplicate requested drugs
   const deduped = new Map<string, SelectedDrug>();
   for (const raw of validatedDrugs) {
-    const rawName = raw.name;
-    if (!rawName) continue;
-
-    const normalized = normalizeDrugName(raw.normalizedName || rawName).toLowerCase();
+    const normalized = raw.normalizedName;
     if (!normalized) continue;
 
     if (!deduped.has(normalized)) {

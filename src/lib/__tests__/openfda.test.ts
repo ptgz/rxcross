@@ -204,4 +204,47 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("UPSTREAM_ERROR");
   });
+
+  it("rejects empty, over-length, or control-character drug terms without calling fetch", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const invalidInputs: SelectedDrug[] = [
+      { rxcui: "1", name: "   ", normalizedName: "   " },
+      { rxcui: "2", name: "a".repeat(101), normalizedName: "a".repeat(101) },
+      { rxcui: "3", name: "warfarin\n&limit=100", normalizedName: "warfarin\n&limit=100" },
+      { rxcui: "4", name: "warfarin\0", normalizedName: "warfarin\0" },
+      { rxcui: "5", name: '"""', normalizedName: '"""' },
+    ];
+
+    for (const drug of invalidInputs) {
+      const record = await fetchOpenFdaLabel(drug);
+      expect(record.found).toBe(false);
+      expect(record.errorCode).toBe("NOT_FOUND");
+    }
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("encodes reserved URL characters in drug terms with encodeURIComponent", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchOpenFdaLabel({
+      rxcui: "999",
+      name: "Vitamin B12 & Folate + Zinc",
+      normalizedName: "vitamin b12 & folate + zinc",
+    });
+
+    expect(fetchMock).toHaveBeenCalled();
+    const calledUrl = String(fetchMock.mock.calls[0]?.[0]);
+    expect(calledUrl).toContain(
+      `search=${encodeURIComponent('openfda.generic_name:"vitamin b12 & folate + zinc"')}`
+    );
+    const parsed = new URL(calledUrl);
+    expect(parsed.searchParams.get("limit")).toBe("1");
+    expect(parsed.searchParams.get("search")).toBe(
+      'openfda.generic_name:"vitamin b12 & folate + zinc"'
+    );
+  });
 });

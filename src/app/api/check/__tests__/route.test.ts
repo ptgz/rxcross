@@ -30,6 +30,20 @@ describe("POST /api/check input validation", () => {
     expect(data.error).toMatch(/invalid request body/i);
   });
 
+  it("returns 413 when request body exceeds the maximum size limit even without Content-Length", async () => {
+    const oversizedPayload = JSON.stringify({
+      drugs: [{ name: "Aspirin" }, { name: "Ibuprofen" }],
+      padding: "x".repeat(17 * 1024),
+    });
+
+    const response = await POST(createCheckRequest(oversizedPayload));
+    const data = (await response.json()) as { error?: string };
+
+    expect(response.status).toBe(413);
+    expect(data.error).toMatch(/too large/i);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+
   it("returns 400 when JSON body is not a plain object", async () => {
     for (const payload of [null, [], "aspirin", 42]) {
       const response = await POST(createJsonRequest(payload));

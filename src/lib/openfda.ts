@@ -6,6 +6,8 @@ const OPENFDA_BASE_URL = "https://api.fda.gov/drug/label.json";
 const CACHE_TTL_SECONDS = 86400 * 7;
 const FETCH_TIMEOUT_MS = 8000;
 const TOTAL_FETCH_BUDGET_MS = 10_000;
+const MAX_DRUG_QUERY_LENGTH = 100;
+const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
 
 interface OpenFdaLabelResult {
   set_id?: string;
@@ -33,22 +35,62 @@ interface OpenFdaResponse {
   };
 }
 
+function validateDrugQueryInput(value: string): string | null {
+  if (typeof value !== "string" || CONTROL_CHAR_REGEX.test(value)) {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_DRUG_QUERY_LENGTH) {
+    return null;
+  }
+
+  return trimmed;
+}
+
 function sanitizeFdaQueryValue(value: string): string {
   return value.replace(/["\\]/g, "").trim().toLowerCase();
 }
 
+function buildEmptyLabelRecord(
+  drug: SelectedDrug,
+  errorCode: NonNullable<DrugLabelRecord["errorCode"]>,
+  errorMessage: string
+): DrugLabelRecord {
+  return {
+    queryName: drug.name,
+    rxcui: drug.rxcui,
+    found: false,
+    errorCode,
+    errorMessage,
+    genericNames: [],
+    brandNames: [],
+    pharmClasses: [],
+    setId: null,
+    dailyMedUrl: null,
+    hasBoxedWarning: false,
+    boxedWarningText: null,
+    sections: {
+      drug_interactions: [],
+      warnings: [],
+      contraindications: [],
+      boxed_warning: [],
+    },
+  };
+}
+
 function buildOpenFdaUrl(searchExpression: string): string {
-  const params = new URLSearchParams({
-    search: searchExpression,
-    limit: "1",
-  });
+  const queryParts = [
+    `search=${encodeURIComponent(searchExpression)}`,
+    "limit=1",
+  ];
 
   const apiKey = process.env.OPENFDA_API_KEY?.trim();
   if (apiKey) {
-    params.set("api_key", apiKey);
+    queryParts.push(`api_key=${encodeURIComponent(apiKey)}`);
   }
 
-  return `${OPENFDA_BASE_URL}?${params.toString()}`;
+  return `${OPENFDA_BASE_URL}?${queryParts.join("&")}`;
 }
 
 async function queryOpenFda(
@@ -94,7 +136,18 @@ function cleanTextArray(values?: string[]): string[] {
  * substance_name, or brand_name when needed.
  */
 export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRecord> {
-  const primaryName = sanitizeFdaQueryValue(drug.normalizedName || drug.name);
+  const rawQueryInput = drug.normalizedName || drug.name;
+  const validatedInput = validateDrugQueryInput(rawQueryInput);
+  const primaryName = validatedInput ? sanitizeFdaQueryValue(validatedInput) : "";
+
+  if (!primaryName) {
+    return buildEmptyLabelRecord(
+      drug,
+      "NOT_FOUND",
+      `No structured FDA drug label found in openFDA for "${drug.name}".`
+    );
+  }
+
   const baseIngredient = sanitizeFdaQueryValue(stripSaltSuffix(primaryName));
 
   const searchAttempts: string[] = [`openfda.generic_name:"${primaryName}"`];
@@ -128,27 +181,11 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       const { status, result } = await queryOpenFda(expression, timeoutMs);
 
       if (status === 429) {
-        return {
-          queryName: drug.name,
-          rxcui: drug.rxcui,
-          found: false,
-          errorCode: "RATE_LIMITED",
-          errorMessage:
-            "Temporary openFDA API rate limit reached. Try again shortly or configure OPENFDA_API_KEY.",
-          genericNames: [],
-          brandNames: [],
-          pharmClasses: [],
-          setId: null,
-          dailyMedUrl: null,
-          hasBoxedWarning: false,
-          boxedWarningText: null,
-          sections: {
-            drug_interactions: [],
-            warnings: [],
-            contraindications: [],
-            boxed_warning: [],
-          },
-        };
+        return buildEmptyLabelRecord(
+          drug,
+          "RATE_LIMITED",
+          "Temporary openFDA API rate limit reached. Try again shortly or configure OPENFDA_API_KEY."
+        );
       }
 
       if (status === 401 || status === 403) {
@@ -166,52 +203,22 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       }
     }
   } catch {
-    return {
-      queryName: drug.name,
-      rxcui: drug.rxcui,
-      found: false,
-      errorCode: "UPSTREAM_ERROR",
-      errorMessage: `Unable to retrieve the FDA label for ${drug.name} from openFDA right now.`,
-      genericNames: [],
-      brandNames: [],
-      pharmClasses: [],
-      setId: null,
-      dailyMedUrl: null,
-      hasBoxedWarning: false,
-      boxedWarningText: null,
-      sections: {
-        drug_interactions: [],
-        warnings: [],
-        contraindications: [],
-        boxed_warning: [],
-      },
-    };
+    return buildEmptyLabelRecord(
+      drug,
+      "UPSTREAM_ERROR",
+      `Unable to retrieve the FDA label for ${drug.name} from openFDA right now.`
+    );
   }
 
   if (!matchedResult) {
     const isUpstream = budgetExhausted || hadUpstreamError;
-    return {
-      queryName: drug.name,
-      rxcui: drug.rxcui,
-      found: false,
-      errorCode: isUpstream ? "UPSTREAM_ERROR" : "NOT_FOUND",
-      errorMessage: isUpstream
+    return buildEmptyLabelRecord(
+      drug,
+      isUpstream ? "UPSTREAM_ERROR" : "NOT_FOUND",
+      isUpstream
         ? `openFDA service unavailable while querying ${drug.name}.`
-        : `No structured FDA drug label found in openFDA for "${drug.name}".`,
-      genericNames: [],
-      brandNames: [],
-      pharmClasses: [],
-      setId: null,
-      dailyMedUrl: null,
-      hasBoxedWarning: false,
-      boxedWarningText: null,
-      sections: {
-        drug_interactions: [],
-        warnings: [],
-        contraindications: [],
-        boxed_warning: [],
-      },
-    };
+        : `No structured FDA drug label found in openFDA for "${drug.name}".`
+    );
   }
 
   const drugInteractions = cleanTextArray(matchedResult.drug_interactions);

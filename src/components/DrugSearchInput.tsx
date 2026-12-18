@@ -433,7 +433,11 @@ export function DrugSearchInput({
           }
           autoComplete="off"
           spellCheck={false}
-          className="w-full rounded-md border border-border-strong bg-surface py-3 pr-24 pl-10 text-[15px] text-ink placeholder:text-muted/70 transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:bg-paper disabled:text-muted"
+          className={`w-full rounded-md border border-border-strong bg-surface py-3 pl-10 text-[15px] text-ink placeholder:text-muted/70 transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:bg-paper disabled:text-muted ${
+            isLoading && !isMultiMode && query.trim().length >= minQueryLength
+              ? "pr-24"
+              : "pr-3.5"
+          }`}
         />
 
         {isLoading &&

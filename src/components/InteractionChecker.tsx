@@ -573,7 +573,7 @@ export function InteractionChecker({
                 type="button"
                 disabled={isBusy}
                 onClick={() => handleRunExample(example.drugs)}
-                className="group inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-border-strong bg-surface px-2.5 py-1 text-xs font-medium text-ink shadow-xs transition-all hover:-translate-y-0.5 hover:border-accent hover:bg-accent-soft hover:text-accent hover:shadow-sm active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+                className="group inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-sm border border-border-strong bg-surface px-2.5 py-1 text-left text-xs font-medium text-ink shadow-xs transition-all hover:-translate-y-0.5 hover:border-accent hover:bg-accent-soft hover:text-accent hover:shadow-sm active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
                 title={example.note}
               >
                 <svg

@@ -307,7 +307,13 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
     targetNames,
   };
 
-  const searchAttempts: string[] = [`openfda.generic_name:"${primaryName}"`];
+  const searchAttempts: string[] = [
+    ...(matchContext.targetRxcui
+      ? [`openfda.rxcui:"${matchContext.targetRxcui}"`]
+      : []),
+    `openfda.generic_name.exact:"${primaryName.toUpperCase()}"`,
+    `openfda.generic_name:"${primaryName}"`,
+  ];
 
   if (primaryName.includes("/")) {
     const andForm = primaryName.replace(/\s*\/\s*/g, " and ");

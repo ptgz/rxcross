@@ -747,6 +747,11 @@ export function findDirectionalMatches(
     }
   }
 
+  classMatches.sort((a, b) => {
+    if (a.matchType === b.matchType) return 0;
+    return a.matchType === "class" ? -1 : 1;
+  });
+
   // Present direct mentions before class-level mentions; cap class excerpts per direction for readability
   return [...directMatches, ...classMatches.slice(0, 3)];
 }

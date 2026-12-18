@@ -235,7 +235,9 @@ export function ResultsDossier({
 
   useEffect(() => {
     const handleBeforePrint = () => {
-      setIsPrinting(true);
+      flushSync(() => {
+        setIsPrinting(true);
+      });
     };
     const handleAfterPrint = () => {
       setIsPrinting(false);

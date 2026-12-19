@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { translations } from "@/lib/i18n";
 import type { CheckInteractionsResponse } from "@/lib/types";
+import { resetDrugSearchCacheForTests } from "../DrugSearchInput";
 import { InteractionChecker } from "../InteractionChecker";
 
 function createDeferred<T>() {
@@ -65,6 +66,10 @@ function makeReportFixture(): CheckInteractionsResponse {
 }
 
 describe("InteractionChecker", () => {
+  beforeEach(() => {
+    resetDrugSearchCacheForTests();
+  });
+
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
@@ -360,7 +365,7 @@ describe("InteractionChecker", () => {
   it("updates ?drugs= in the URL immediately when adding chips via search", async () => {
     vi.useFakeTimers();
 
-    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
       if (url.includes("q=warfarin&")) {
         return Promise.resolve({
@@ -411,6 +416,9 @@ describe("InteractionChecker", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(260);
     });
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes("q=aspirin&"))
+    ).toBe(true);
     fireEvent.click(screen.getByRole("option", { name: /Aspirin/i }));
     expect(window.location.search).toBe("?region=us&drugs=warfarin,aspirin");
   });

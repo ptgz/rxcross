@@ -124,11 +124,13 @@ describe("prescri client (fetchPrescriBula)", () => {
   });
 
   it("handles empty/malformed bula payload gracefully", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(null), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      })
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify(null), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      )
     );
     vi.stubGlobal("fetch", fetchMock);
 
@@ -163,15 +165,17 @@ describe("prescri client (fetchPrescriBula)", () => {
   });
 
   it("returns found: false (NOT_FOUND) when a Prescri bula has all 5 clinical sections empty", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          dados: {
-            principio: { nome: "Varfarina" },
-            secoes: [{ codigo: "posologia", conteudo: "Tomar 1 comprimido ao dia." }],
-          },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } }
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            dados: {
+              principio: { nome: "Varfarina" },
+              secoes: [{ codigo: "posologia", conteudo: "Tomar 1 comprimido ao dia." }],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
       )
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -213,15 +217,17 @@ describe("prescri client (fetchPrescriBula)", () => {
   });
 
   it("returns found: false (NOT_FOUND) when only adverse_reactions is populated", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          dados: {
-            principio: { nome: "Varfarina" },
-            secoes: [{ codigo: "reacoes_adversas", conteudo: "Náusea e cefaleia." }],
-          },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } }
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            dados: {
+              principio: { nome: "Varfarina" },
+              secoes: [{ codigo: "reacoes_adversas", conteudo: "Náusea e cefaleia." }],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
       )
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -592,5 +598,93 @@ describe("prescri client (searchPrescriDrugs)", () => {
       expect(record.found).toBe(true);
       expect(record.slug).toBe(item.bareSlug);
     }
+  });
+
+  it("falls back to /busca + salt-stripped base ingredient when an initial 200 bula has no structured clinical sections (Clopidogrel Hidrogenossulfato -> clopidogrel)", async () => {
+    const clopidogrelHidro: SelectedDrug = {
+      rxcui: "",
+      slug: "clopidogrel-hidrogenossulfato",
+      name: "Clopidogrel Hidrogenossulfato",
+      normalizedName: "clopidogrel hidrogenossulfato",
+    };
+
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith("/bulas/clopidogrel-hidrogenossulfato")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              dados: {
+                principio: { nome: "Clopidogrel Hidrogenossulfato" },
+                secoes: [
+                  { codigo: "posologia", conteudo: "Tomar 75 mg ao dia." },
+                ],
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      if (url.includes("/busca?q=clopidogrel%20hidrogenossulfato")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              resultados: [
+                {
+                  tipo: "principio_ativo",
+                  titulo: "Clopidogrel Hidrogenossulfato",
+                  slug: "clopidogrel-hidrogenossulfato",
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      if (url.includes("/busca?q=clopidogrel&")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              resultados: [
+                {
+                  tipo: "principio_ativo",
+                  titulo: "Clopidogrel",
+                  slug: "clopidogrel",
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      if (url.endsWith("/bulas/clopidogrel")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              dados: {
+                principio: { nome: "Clopidogrel" },
+                secoes: [
+                  {
+                    codigo: "interacoes_medicamentosas",
+                    conteudo: "Evitar uso concomitante com omeprazol.",
+                  },
+                ],
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchPrescriBula(clopidogrelHidro);
+
+    expect(record.found).toBe(true);
+    expect(record.slug).toBe("clopidogrel");
+    expect(record.sections.drug_interactions).toEqual([
+      "Evitar uso concomitante com omeprazol.",
+    ]);
   });
 });

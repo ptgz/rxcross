@@ -224,6 +224,7 @@ const PT_MATCH_STOPWORDS = new Set([
   "maleato",
   "sulfato",
   "bissulfato",
+  "hidrogenossulfato",
   "mesilato",
   "besilato",
   "tartarato",
@@ -260,6 +261,7 @@ const PT_MATCH_STOPWORDS = new Set([
   "dissodico",
   "hemidratada",
   "hemidratado",
+  "hidrogenossulfato",
   "meglumina",
   "trometamol",
 ]);
@@ -289,6 +291,7 @@ const PT_SALT_SUFFIX_WORDS = new Set([
   "dissodico",
   "hemidratada",
   "hemidratado",
+  "hidrogenossulfato",
   "meglumina",
   "trometamol",
 ]);
@@ -822,9 +825,34 @@ function parseBulaSections(bula: Record<string, unknown>): DrugLabelRecord["sect
   return sections;
 }
 
+function extractClinicalBula(payload: unknown): {
+  root: Record<string, unknown>;
+  bula: Record<string, unknown>;
+  sections: DrugLabelRecord["sections"];
+} | null {
+  const root = asRecord(payload);
+  const bula =
+    asRecord(root?.dados) ??
+    asRecord(root?.bula) ??
+    asRecord(root?.data) ??
+    root;
+  if (!root || !bula) return null;
+
+  const sections = parseBulaSections(bula);
+  const hasAnyClinicalSection =
+    sections.drug_interactions.length > 0 ||
+    sections.warnings.length > 0 ||
+    sections.contraindications.length > 0 ||
+    sections.boxed_warning.length > 0;
+
+  if (!hasAnyClinicalSection) return null;
+  return { root, bula, sections };
+}
+
 /**
  * Fetches a structured ANVISA bula from Prescri API for a selected Brazilian medication.
- * Falls back to `/busca` slug resolution if the provided slug is missing or returns 404.
+ * Falls back to `/busca` slug resolution if the provided slug is missing, returns 404,
+ * or returns HTTP 200 without structured clinical sections.
  */
 export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRecord> {
   const apiKey = getPrescriApiKey();
@@ -832,14 +860,21 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
     return emptyLabelRecord(
       drug,
       "MISSING_API_KEY",
-      "ANVISA (BR) label checks require PRESCRI_API_KEY to be configured on the server."
+      "A consulta às bulas da ANVISA requer PRESCRI_API_KEY configurada no servidor."
     );
   }
 
   const deadline = Date.now() + TOTAL_FETCH_BUDGET_MS;
-  let resolvedSlug = drug.slug?.trim() || slugifyPortuguese(drug.normalizedName || drug.name);
-  let payload: unknown | null = null;
+  let resolvedSlug = (
+    drug.slug?.trim() || slugifyPortuguese(drug.normalizedName || drug.name)
+  ).toLowerCase();
+  let parsedBula: {
+    root: Record<string, unknown>;
+    bula: Record<string, unknown>;
+    sections: DrugLabelRecord["sections"];
+  } | null = null;
   let lastStatus = 404;
+  const triedSlugs = new Set<string>();
 
   const getRemainingTimeoutMs = (): number | null => {
     const remainingMs = deadline - Date.now();
@@ -854,69 +889,101 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
         return emptyLabelRecord(
           drug,
           "UPSTREAM_ERROR",
-          `Prescri ANVISA API timed out while querying ${drug.name}.`
+          `Tempo esgotado ao consultar a API ANVISA (Prescri) para ${drug.name}.`
         );
       }
 
+      triedSlugs.add(resolvedSlug);
       const initial = await requestBulaBySlug(
         resolvedSlug,
         apiKey,
         initialTimeoutMs
       );
       lastStatus = initial.status;
-      payload = initial.data;
 
       if (initial.status === 429) {
         return emptyLabelRecord(
           drug,
           "RATE_LIMITED",
-          "Temporary Prescri ANVISA API rate limit reached. Try again shortly."
+          "Limite temporário de requisições da API ANVISA (Prescri) atingido. Tente novamente em instantes."
         );
+      }
+
+      if (initial.data) {
+        parsedBula = extractClinicalBula(initial.data);
       }
     }
 
     // Fallback: resolve canonical slug via /busca if direct slug lookup returned 404
-    if (!payload && lastStatus === 404) {
-      const searchTimeoutMs = getRemainingTimeoutMs();
-      if (searchTimeoutMs === null) {
-        return emptyLabelRecord(
-          drug,
-          "UPSTREAM_ERROR",
-          `Prescri ANVISA API timed out while querying ${drug.name}.`
-        );
+    // or returned HTTP 200 without structured clinical sections
+    if (!parsedBula && (lastStatus === 404 || lastStatus === 200)) {
+      const primaryQuery = (drug.name || drug.normalizedName).trim();
+      const strippedQuery = stripPortugueseSaltForMatch(primaryQuery);
+      const fallbackQueries: string[] = [];
+      const seenQueries = new Set<string>();
+
+      for (const q of [primaryQuery, strippedQuery]) {
+        const folded = foldDiacritics(q).toLowerCase().trim();
+        if (folded.length >= 3 && !seenQueries.has(folded)) {
+          seenQueries.add(folded);
+          fallbackQueries.push(q);
+        }
       }
 
-      const candidates = await searchPrescriDrugs(
-        drug.name || drug.normalizedName,
-        searchTimeoutMs
-      );
-      const matchedCandidate = pickMatchingPrescriCandidate(drug, candidates);
-      const fallbackSlug = matchedCandidate?.slug;
-      if (fallbackSlug && fallbackSlug !== resolvedSlug) {
+      for (const query of fallbackQueries) {
+        const searchTimeoutMs = getRemainingTimeoutMs();
+        if (searchTimeoutMs === null) {
+          return emptyLabelRecord(
+            drug,
+            "UPSTREAM_ERROR",
+            `Tempo esgotado ao consultar a API ANVISA (Prescri) para ${drug.name}.`
+          );
+        }
+
+        const candidates = await searchPrescriDrugs(query, searchTimeoutMs);
+        const untriedCandidates = candidates.filter((candidate) => {
+          const slug = candidate.slug?.trim().toLowerCase();
+          return Boolean(slug) && !triedSlugs.has(slug!);
+        });
+        const matchedCandidate = pickMatchingPrescriCandidate(
+          drug,
+          untriedCandidates
+        );
+        const fallbackSlug = matchedCandidate?.slug?.trim().toLowerCase();
+        if (!fallbackSlug) continue;
+
         const retryTimeoutMs = getRemainingTimeoutMs();
         if (retryTimeoutMs === null) {
           return emptyLabelRecord(
             drug,
             "UPSTREAM_ERROR",
-            `Prescri ANVISA API timed out while querying ${drug.name}.`
+            `Tempo esgotado ao consultar a API ANVISA (Prescri) para ${drug.name}.`
           );
         }
 
-        resolvedSlug = fallbackSlug;
+        triedSlugs.add(fallbackSlug);
         const retry = await requestBulaBySlug(
-          resolvedSlug,
+          fallbackSlug,
           apiKey,
           retryTimeoutMs
         );
         lastStatus = retry.status;
-        payload = retry.data;
 
         if (retry.status === 429) {
           return emptyLabelRecord(
             drug,
             "RATE_LIMITED",
-            "Temporary Prescri ANVISA API rate limit reached. Try again shortly."
+            "Limite temporário de requisições da API ANVISA (Prescri) atingido. Tente novamente em instantes."
           );
+        }
+
+        if (retry.data) {
+          const retryParsed = extractClinicalBula(retry.data);
+          if (retryParsed) {
+            resolvedSlug = fallbackSlug;
+            parsedBula = retryParsed;
+            break;
+          }
         }
       }
     }
@@ -927,49 +994,22 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
     return emptyLabelRecord(
       drug,
       "UPSTREAM_ERROR",
-      `Unable to retrieve the ANVISA bula for ${drug.name} from Prescri right now.`
+      `Não foi possível obter a bula da ANVISA para ${drug.name} na Prescri API no momento.`
     );
   }
 
-  if (!payload) {
+  if (!parsedBula) {
     const isUpstream = lastStatus >= 500 || lastStatus === 401 || lastStatus === 403;
     return emptyLabelRecord(
       drug,
       isUpstream ? "UPSTREAM_ERROR" : "NOT_FOUND",
       isUpstream
-        ? `Prescri ANVISA API error (HTTP ${lastStatus}) while querying ${drug.name}.`
-        : `No structured ANVISA bula found for "${drug.name}".`
+        ? `Erro na API ANVISA (Prescri, HTTP ${lastStatus}) ao consultar ${drug.name}.`
+        : `Nenhuma bula estruturada da ANVISA foi encontrada para "${drug.name}".`
     );
   }
 
-  const root = asRecord(payload);
-  const bula =
-    asRecord(root?.dados) ??
-    asRecord(root?.bula) ??
-    asRecord(root?.data) ??
-    root;
-  if (!bula) {
-    return emptyLabelRecord(
-      drug,
-      "NOT_FOUND",
-      `Unexpected empty bula response for "${drug.name}".`
-    );
-  }
-
-  const sections = parseBulaSections(bula);
-  const hasAnyClinicalSection =
-    sections.drug_interactions.length > 0 ||
-    sections.warnings.length > 0 ||
-    sections.contraindications.length > 0 ||
-    sections.boxed_warning.length > 0;
-
-  if (!hasAnyClinicalSection) {
-    return emptyLabelRecord(
-      drug,
-      "NOT_FOUND",
-      `No structured clinical sections found in ANVISA bula for "${drug.name}".`
-    );
-  }
+  const { root, bula, sections } = parsedBula;
 
   const principioObj = asRecord(bula.principio);
   const bulaFonteObj = asRecord(bula.bula_fonte);

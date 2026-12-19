@@ -438,4 +438,90 @@ describe("ResultsDossier", () => {
       screen.getByText(/0 mentions found in the queried label sections/i)
     ).toBeTruthy();
   });
+
+  it("renders localized Portuguese missing-label reasons in BR mode and never leaks raw English backend error strings", () => {
+    const brMissingReport: CheckInteractionsResponse = {
+      region: "br",
+      checkedAt: "2026-12-18T10:00:00.000Z",
+      drugs: [
+        {
+          rxcui: "",
+          slug: "clopidogrel-hidrogenossulfato",
+          name: "Clopidogrel Hidrogenossulfato",
+          normalizedName: "clopidogrel hidrogenossulfato",
+          foundInOpenFda: false,
+          genericNames: [],
+          brandNames: [],
+          pharmClasses: [],
+          setId: null,
+          dailyMedUrl: null,
+          hasBoxedWarning: false,
+          boxedWarningExcerpt: null,
+          errorCode: "NOT_FOUND",
+          errorMessage:
+            'No structured clinical sections found in ANVISA bula for "Clopidogrel Hidrogenossulfato".',
+        },
+        {
+          rxcui: "",
+          slug: "omeprazol",
+          name: "Omeprazol",
+          normalizedName: "omeprazol",
+          foundInOpenFda: true,
+          genericNames: ["Omeprazol"],
+          brandNames: [],
+          pharmClasses: ["Inibidor da bomba de prótons (IBP)"],
+          setId: "omeprazol",
+          dailyMedUrl: "https://remedios.prescri.com.br/bula/omeprazol",
+          hasBoxedWarning: false,
+          boxedWarningExcerpt: null,
+        },
+      ],
+      pairs: [
+        {
+          pairId: "clopidogrel-hidrogenossulfato__omeprazol",
+          drugA: {
+            rxcui: "",
+            slug: "clopidogrel-hidrogenossulfato",
+            name: "Clopidogrel Hidrogenossulfato",
+            normalizedName: "clopidogrel hidrogenossulfato",
+          },
+          drugB: {
+            rxcui: "",
+            slug: "omeprazol",
+            name: "Omeprazol",
+            normalizedName: "omeprazol",
+          },
+          status: "incomplete_data",
+          matchType: "none",
+          matches: [],
+          missingLabels: ["Clopidogrel Hidrogenossulfato"],
+        },
+      ],
+      summary: {
+        totalDrugs: 2,
+        totalPairs: 1,
+        pairsWithMentions: 0,
+        directMentionPairs: 0,
+        classMentionPairs: 0,
+        sharedRiskPairs: 0,
+        crossSensitivityPairs: 0,
+        drugsWithBoxedWarning: 0,
+        drugsNotFound: 1,
+        rateLimited: false,
+      },
+    };
+
+    render(<ResultsDossier report={brMissingReport} />);
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain(
+      "Algumas bulas da ANVISA não puderam ser obtidas"
+    );
+    expect(alert.textContent).toContain(
+      "Bula oficial não encontrada ou sem seções clínicas estruturadas na ANVISA (Prescri API)."
+    );
+    expect(alert.textContent).not.toContain(
+      "No structured clinical sections found"
+    );
+  });
 });

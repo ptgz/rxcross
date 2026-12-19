@@ -62,6 +62,10 @@ export interface TranslationDictionary {
     rateLimitTitle: string;
     missingLabelsTitle: string;
     missingLabelFallback: string;
+    missingLabelReasons: Record<
+      "NOT_FOUND" | "RATE_LIMITED" | "UPSTREAM_ERROR" | "MISSING_API_KEY",
+      string
+    >;
     regionFallbackButton: string;
     regionFallbackLoading: string;
     boxedWarningsHeading: string;
@@ -213,6 +217,16 @@ export const translations: Record<Region, TranslationDictionary> = {
       rateLimitTitle: "openFDA rate limit reached",
       missingLabelsTitle: "Some FDA drug labels could not be retrieved",
       missingLabelFallback: "Label not found in the public openFDA catalog.",
+      missingLabelReasons: {
+        NOT_FOUND:
+          "No structured FDA drug label was found in the public openFDA catalog.",
+        RATE_LIMITED:
+          "Temporary openFDA API rate limit reached. Try again shortly.",
+        UPSTREAM_ERROR:
+          "Unable to retrieve this FDA drug label from openFDA right now.",
+        MISSING_API_KEY:
+          "Required API credentials are not configured on the server.",
+      },
       regionFallbackButton: "Check in BR (ANVISA) instead →",
       regionFallbackLoading: "Switching to BR (ANVISA)...",
       boxedWarningsHeading: "FDA Boxed Warnings",
@@ -392,6 +406,16 @@ export const translations: Record<Region, TranslationDictionary> = {
       missingLabelsTitle: "Algumas bulas da ANVISA não puderam ser obtidas",
       missingLabelFallback:
         "Bula não encontrada no catálogo público da ANVISA (Prescri API).",
+      missingLabelReasons: {
+        NOT_FOUND:
+          "Bula oficial não encontrada ou sem seções clínicas estruturadas na ANVISA (Prescri API).",
+        RATE_LIMITED:
+          "Limite temporário de requisições da API ANVISA (Prescri) atingido. Tente novamente em instantes.",
+        UPSTREAM_ERROR:
+          "Não foi possível consultar esta bula na ANVISA (Prescri API) no momento.",
+        MISSING_API_KEY:
+          "A consulta às bulas da ANVISA requer a configuração da chave da API no servidor.",
+      },
       regionFallbackButton: "Verificar nos EUA (FDA) →",
       regionFallbackLoading: "Trocando para EUA (FDA)...",
       boxedWarningsHeading: "Alertas em Destaque — ANVISA",

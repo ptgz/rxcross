@@ -180,6 +180,7 @@ const SUGGESTION_MATCH_STOPWORDS = new Set([
   "oxalato",
   "sulfato",
   "bissulfato",
+  "hidrogenossulfato",
   "mesilato",
   "besilato",
   "tartarato",

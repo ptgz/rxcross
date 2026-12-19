@@ -865,12 +865,18 @@ export function ResultsDossier({
               : t.missingLabelsTitle}
           </p>
           <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[13px] text-ink/85">
-            {missingDrugs.map((drug) => (
-              <li key={drug.normalizedName}>
-                <span className="font-medium">{drug.name}:</span>{" "}
-                {drug.errorMessage ?? t.missingLabelFallback}
-              </li>
-            ))}
+            {missingDrugs.map((drug) => {
+              const reason = drug.errorCode
+                ? t.missingLabelReasons[drug.errorCode] ?? t.missingLabelFallback
+                : isBr
+                  ? t.missingLabelFallback
+                  : drug.errorMessage ?? t.missingLabelFallback;
+              return (
+                <li key={drug.normalizedName}>
+                  <span className="font-medium">{drug.name}:</span> {reason}
+                </li>
+              );
+            })}
           </ul>
           {onRegionFallback && (
             <div className="mt-3 print:hidden">

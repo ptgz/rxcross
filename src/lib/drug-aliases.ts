@@ -38,7 +38,7 @@ function foldKey(value: string): string {
 }
 
 const COMMON_SALT_SUFFIX_RE =
-  /\s+(?:de\s+(?:sodio|potassio|calcio|magnesio)|sodium|potassium|calcium|magnesium|hydrochloride|hcl|sulfate|phosphate|maleate|tartrate|mesylate|besylate|succinate|fumarate|citrate|acetate|oxalate|bisulfate|bitartrate|hydrobromide|monohydrate|dihydrate|trihydrate|sodica|sodico|potassica|potassico|calcica|calcico|magnesica|magnesico|cloridrato|sulfato|fosfato|maleato|tartarato|mesilato|besilato|succinato|fumarato|citrato|acetato|monoidratada|monoidratado|di-hidratada|di-hidratado|diidratada|diidratado|tri-hidratada|tri-hidratado|triidratada|triidratado|anidra|anidro|dissodica|dissodico|hemidratada|hemidratado)$/i;
+  /\s+(?:de\s+(?:sodio|potassio|calcio|magnesio)|sodium|potassium|calcium|magnesium|hydrochloride|hcl|sulfate|phosphate|maleate|tartrate|mesylate|besylate|succinate|fumarate|citrate|acetate|oxalate|bisulfate|bitartrate|hydrobromide|monohydrate|dihydrate|trihydrate|sodica|sodico|potassica|potassico|calcica|calcico|magnesica|magnesico|cloridrato|sulfato|bissulfato|hidrogenossulfato|fosfato|maleato|tartarato|mesilato|besilato|succinato|fumarato|citrato|acetato|monoidratada|monoidratado|di-hidratada|di-hidratado|diidratada|diidratado|tri-hidratada|tri-hidratado|triidratada|triidratado|anidra|anidro|dissodica|dissodico|hemidratada|hemidratado)$/i;
 
 function stripCommonSaltSuffix(folded: string): string {
   let current = folded;

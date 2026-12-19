@@ -508,6 +508,7 @@ export const PT_SALT_PREFIXES = [
   "maleato de ",
   "sulfato de ",
   "bissulfato de ",
+  "hidrogenossulfato de ",
   "mesilato de ",
   "besilato de ",
   "tartarato de ",
@@ -549,6 +550,7 @@ const PT_SALT_SUFFIXES = new Set([
   "dissodico",
   "hemidratada",
   "hemidratado",
+  "hidrogenossulfato",
   "meglumina",
   "trometamol",
 ]);

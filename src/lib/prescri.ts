@@ -1,4 +1,5 @@
-import { PT_SALT_PREFIXES } from "./interactions";
+import { unstable_cache } from "next/cache";
+import { stripPortugueseSalt } from "./interactions";
 import {
   extractPharmClasses,
   foldDiacritics,
@@ -261,71 +262,14 @@ const PT_MATCH_STOPWORDS = new Set([
   "dissodico",
   "hemidratada",
   "hemidratado",
-  "hidrogenossulfato",
   "meglumina",
   "trometamol",
 ]);
-
-const PT_SALT_SUFFIX_WORDS = new Set([
-  "sodica",
-  "sodico",
-  "potassica",
-  "potassico",
-  "calcica",
-  "calcico",
-  "magnesica",
-  "magnesico",
-  "monoidratada",
-  "monoidratado",
-  "di-hidratada",
-  "di-hidratado",
-  "diidratada",
-  "diidratado",
-  "tri-hidratada",
-  "tri-hidratado",
-  "triidratada",
-  "triidratado",
-  "anidra",
-  "anidro",
-  "dissodica",
-  "dissodico",
-  "hemidratada",
-  "hemidratado",
-  "hidrogenossulfato",
-  "meglumina",
-  "trometamol",
-]);
-
-const PT_PREPOSITIONAL_SALT_SUFFIX_RE =
-  /\s+de\s+(?:sodio|potassio|calcio|magnesio)$/;
 
 function stripPortugueseSaltForMatch(value: string): string {
   const parts = value
     .split(/\s*(?:\+|\/|,|;|\|)\s*/)
-    .map((part) => {
-      let folded = foldDiacritics(part)
-        .toLowerCase()
-        .replace(/\s+/g, " ")
-        .trim();
-      for (const prefix of PT_SALT_PREFIXES) {
-        if (folded.startsWith(prefix)) {
-          folded = folded.slice(prefix.length).trim();
-          break;
-        }
-      }
-      const words = folded.split(/\s+/).filter(Boolean);
-      while (words.length > 1 && PT_SALT_SUFFIX_WORDS.has(words[words.length - 1])) {
-        words.pop();
-      }
-      let stripped = words.join(" ");
-      if (PT_PREPOSITIONAL_SALT_SUFFIX_RE.test(stripped)) {
-        const candidate = stripped
-          .replace(PT_PREPOSITIONAL_SALT_SUFFIX_RE, "")
-          .trim();
-        if (candidate) stripped = candidate;
-      }
-      return stripped;
-    })
+    .map((part) => stripPortugueseSalt(part))
     .filter(Boolean);
 
   return parts.join(" + ");
@@ -479,35 +423,38 @@ function extractSearchCandidateItems(payload: unknown): Record<string, unknown>[
   return collected;
 }
 
-/**
- * Searches Brazilian ANVISA medications/active ingredients via Prescri Public API.
- * Rate-limit friendly: requires >= 3 characters and caches responses for 7 days.
- */
-export async function searchPrescriDrugs(
-  query: string,
-  timeoutMs: number = FETCH_TIMEOUT_MS
+class UncacheablePrescriSearchResult extends Error {
+  readonly suggestions: DrugSuggestion[];
+
+  constructor(suggestions: DrugSuggestion[]) {
+    super("UNCACHEABLE_PRESCRI_SEARCH_RESULT");
+    this.name = "UncacheablePrescriSearchResult";
+    this.suggestions = suggestions;
+  }
+}
+
+class UpstreamPrescriSearchError extends Error {
+  readonly upstreamError: unknown;
+
+  constructor(upstreamError: unknown) {
+    super("UPSTREAM_PRESCRI_SEARCH_ERROR");
+    this.name = "UpstreamPrescriSearchError";
+    this.upstreamError = upstreamError;
+  }
+}
+
+async function searchPrescriDrugsUncached(
+  normalizedQuery: string,
+  apiKey: string,
+  timeoutMs: number
 ): Promise<DrugSuggestion[]> {
-  const normalizedQuery = query.trim().toLowerCase();
-  if (normalizedQuery.length < 3) {
-    return [];
-  }
-
-  const apiKey = getPrescriApiKey();
-  if (!apiKey) {
-    throw new PrescriApiError(
-      "ANVISA (BR) search requires PRESCRI_API_KEY to be configured on the server.",
-      503,
-      "MISSING_API_KEY"
-    );
-  }
-
   const url = `${PRESCRI_BASE_URL}/busca?q=${encodeURIComponent(normalizedQuery)}&limite=10`;
   const response = await fetch(url, {
     headers: {
       Accept: "application/json",
       "x-api-key": apiKey,
     },
-    next: { revalidate: CACHE_TTL_SECONDS },
+    cache: "no-store",
     signal: AbortSignal.timeout(timeoutMs),
   });
 
@@ -637,6 +584,80 @@ export async function searchPrescriDrugs(
   return suggestions.slice(0, 8);
 }
 
+const getCachedPrescriSearch = unstable_cache(
+  async (normalizedQuery: string): Promise<DrugSuggestion[]> => {
+    const apiKey = getPrescriApiKey();
+    if (!apiKey) {
+      throw new UpstreamPrescriSearchError(
+        new PrescriApiError(
+          "ANVISA (BR) search requires PRESCRI_API_KEY to be configured on the server.",
+          503,
+          "MISSING_API_KEY"
+        )
+      );
+    }
+
+    let suggestions: DrugSuggestion[];
+    try {
+      suggestions = await searchPrescriDrugsUncached(
+        normalizedQuery,
+        apiKey,
+        FETCH_TIMEOUT_MS
+      );
+    } catch (error) {
+      throw new UpstreamPrescriSearchError(error);
+    }
+
+    if (suggestions.length === 0) {
+      throw new UncacheablePrescriSearchResult(suggestions);
+    }
+    return suggestions;
+  },
+  ["prescri-drugs-v1"],
+  { revalidate: CACHE_TTL_SECONDS }
+);
+
+/**
+ * Searches Brazilian ANVISA medications/active ingredients via Prescri Public API.
+ * Rate-limit friendly: requires >= 3 characters and caches non-empty suggestion lists
+ * for 7 days via `unstable_cache`, keeping empty responses uncached so `/api/drugs`'s
+ * 60-second empty-result cache policy takes effect.
+ */
+export async function searchPrescriDrugs(
+  query: string,
+  timeoutMs: number = FETCH_TIMEOUT_MS
+): Promise<DrugSuggestion[]> {
+  const normalizedQuery = query.trim().toLowerCase();
+  if (normalizedQuery.length < 3) {
+    return [];
+  }
+
+  const apiKey = getPrescriApiKey();
+  if (!apiKey) {
+    throw new PrescriApiError(
+      "ANVISA (BR) search requires PRESCRI_API_KEY to be configured on the server.",
+      503,
+      "MISSING_API_KEY"
+    );
+  }
+
+  if (timeoutMs !== FETCH_TIMEOUT_MS) {
+    return searchPrescriDrugsUncached(normalizedQuery, apiKey, timeoutMs);
+  }
+
+  try {
+    return await getCachedPrescriSearch(normalizedQuery);
+  } catch (error) {
+    if (error instanceof UncacheablePrescriSearchResult) {
+      return error.suggestions;
+    }
+    if (error instanceof UpstreamPrescriSearchError) {
+      throw error.upstreamError;
+    }
+    return searchPrescriDrugsUncached(normalizedQuery, apiKey, timeoutMs);
+  }
+}
+
 function classifyPortugueseSectionKey(rawKey: string): LabelSectionKey | null {
   const folded = foldDiacritics(rawKey).toLowerCase();
 
@@ -686,15 +707,6 @@ function classifyPortugueseSectionKey(rawKey: string): LabelSectionKey | null {
     return "warnings";
   }
 
-  if (
-    folded.includes("reac") ||
-    folded.includes("efeitos_adversos") ||
-    folded.includes("efeitos adversos") ||
-    folded.includes("males")
-  ) {
-    return "adverse_reactions";
-  }
-
   return null;
 }
 
@@ -722,7 +734,6 @@ function emptyLabelRecord(
       warnings: [],
       contraindications: [],
       boxed_warning: [],
-      adverse_reactions: [],
     },
   };
 }
@@ -765,7 +776,6 @@ function parseBulaSections(bula: Record<string, unknown>): DrugLabelRecord["sect
     warnings: [],
     contraindications: [],
     boxed_warning: [],
-    adverse_reactions: [],
   };
 
   const addToBucket = (bucket: LabelSectionKey | null, value: unknown) => {

@@ -1,10 +1,11 @@
 import { unstable_cache } from "next/cache";
 import { extractPharmClasses, inferEnglishPharmClasses } from "./pharm-classes";
-import { stripSaltSuffix } from "./rxnorm";
+import { isBareMineralSaltOf, stripSaltSuffix, toTitleCase } from "./rxnorm";
 import type { DrugLabelRecord, SelectedDrug } from "./types";
 
 const OPENFDA_BASE_URL = "https://api.fda.gov/drug/label.json";
 const CACHE_TTL_SECONDS = 86400 * 7;
+const NOT_FOUND_CACHE_TTL_SECONDS = 3600;
 const FETCH_TIMEOUT_MS = 8000;
 const TOTAL_FETCH_BUDGET_MS = 10_000;
 const MAX_DRUG_QUERY_LENGTH = 100;
@@ -257,7 +258,11 @@ function scoreLabelSpecificity(
         const strippedG = stripSaltSuffix(g);
         if (
           context.targetNames.some(
-            (t) => g === t || strippedG === t || g === stripSaltSuffix(t)
+            (t) =>
+              g === t ||
+              strippedG === t ||
+              g === stripSaltSuffix(t) ||
+              isBareMineralSaltOf(g, t)
           )
         ) {
           exactSingleGenericMatch = 1;
@@ -660,7 +665,6 @@ async function fetchOpenFdaLabelUncached(
     cleanTextArray(matchedResult.do_not_use)
   );
   const boxedWarning = cleanTextArray(matchedResult.boxed_warning);
-  const adverseReactions = cleanTextArray(matchedResult.adverse_reactions);
   const genericNames = matchedResult.openfda?.generic_name ?? [];
   const rawPharmClasses = extractPharmClasses(
     matchedResult.openfda?.pharm_class_epc
@@ -696,20 +700,45 @@ async function fetchOpenFdaLabelUncached(
       warnings,
       contraindications,
       boxed_warning: boxedWarning,
-      adverse_reactions: adverseReactions,
     },
   };
 }
 
-const getCachedOpenFdaLabel = unstable_cache(
+class NotFoundCacheMiss extends Error {
+  constructor() {
+    super("NOT_FOUND_CACHE_MISS");
+    this.name = "NotFoundCacheMiss";
+  }
+}
+
+const pendingNotFoundSeeds = new Map<string, DrugLabelRecord>();
+
+const getOrPopulateOpenFdaNotFound = unstable_cache(
   async (
     primaryName: string,
     cleanRxcui: string,
-    queryName: string
+    hourBucket: number
+  ): Promise<DrugLabelRecord> => {
+    const seedKey = `${primaryName}\0${cleanRxcui}\0${hourBucket}`;
+    const seeded = pendingNotFoundSeeds.get(seedKey);
+    if (seeded) {
+      pendingNotFoundSeeds.delete(seedKey);
+      return seeded;
+    }
+    throw new NotFoundCacheMiss();
+  },
+  ["openfda-label-not-found-v1"],
+  { revalidate: NOT_FOUND_CACHE_TTL_SECONDS }
+);
+
+const getCachedOpenFdaLabel = unstable_cache(
+  async (
+    primaryName: string,
+    cleanRxcui: string
   ): Promise<DrugLabelRecord> => {
     const record = await fetchOpenFdaLabelUncached({
       rxcui: cleanRxcui,
-      name: queryName,
+      name: toTitleCase(primaryName),
       normalizedName: primaryName,
     });
     if (!record.found) {
@@ -717,16 +746,18 @@ const getCachedOpenFdaLabel = unstable_cache(
     }
     return record;
   },
-  ["openfda-label-v1"],
+  ["openfda-label-v2"],
   { revalidate: CACHE_TTL_SECONDS }
 );
 
 /**
  * Fetches an official FDA Drug Label for a drug using openFDA.
  * Raw openFDA responses (`limit=5`) can exceed Next.js's 2 MB FetchCache ceiling,
- * so raw fetches use `cache: "no-store"` and only the slim extracted `DrugLabelRecord`
- * is cached for 7 days via `unstable_cache` (falling back to direct execution when
- * Next.js incremental cache is unavailable, e.g. in unit tests).
+ * so raw fetches use `cache: "no-store"`, found `DrugLabelRecord` entries are cached
+ * for 7 days via `unstable_cache`, deterministic `NOT_FOUND` outcomes are cached for
+ * 1 hour in a separate non-nested `unstable_cache`, and transient `RATE_LIMITED` /
+ * `UPSTREAM_ERROR` failures remain strictly uncached (falling back to direct execution
+ * when Next.js incremental cache is unavailable, e.g. in unit tests).
  */
 export async function fetchOpenFdaLabel(
   drug: SelectedDrug
@@ -747,13 +778,32 @@ export async function fetchOpenFdaLabel(
     drug.rxcui?.trim() && /^\d+$/.test(drug.rxcui.trim())
       ? drug.rxcui.trim()
       : "";
+  const hourBucket = Math.floor(
+    Date.now() / (NOT_FOUND_CACHE_TTL_SECONDS * 1000)
+  );
 
+  // 1. Check 1-hour deterministic NOT_FOUND cache (kept non-nested so Next.js never bypasses the 7-day cache)
   try {
-    const cached = await getCachedOpenFdaLabel(
+    const cachedNotFound = await getOrPopulateOpenFdaNotFound(
       primaryName,
       cleanRxcui,
-      drug.name
+      hourBucket
     );
+    return {
+      ...cachedNotFound,
+      queryName: drug.name,
+      rxcui: drug.rxcui,
+      errorMessage: `No structured FDA drug label found in openFDA for "${drug.name}".`,
+    };
+  } catch (error) {
+    if (!(error instanceof NotFoundCacheMiss)) {
+      return fetchOpenFdaLabelUncached(drug);
+    }
+  }
+
+  // 2. Check or populate 7-day cache for found: true labels
+  try {
+    const cached = await getCachedOpenFdaLabel(primaryName, cleanRxcui);
     return {
       ...cached,
       queryName: drug.name,
@@ -761,10 +811,29 @@ export async function fetchOpenFdaLabel(
     };
   } catch (error) {
     if (error instanceof UncacheableOpenFdaResult) {
+      if (error.record.errorCode === "NOT_FOUND") {
+        const seedKey = `${primaryName}\0${cleanRxcui}\0${hourBucket}`;
+        pendingNotFoundSeeds.set(seedKey, error.record);
+        try {
+          await getOrPopulateOpenFdaNotFound(
+            primaryName,
+            cleanRxcui,
+            hourBucket
+          );
+        } catch {
+          // Ignore negative-cache write failures and still return NOT_FOUND
+        } finally {
+          pendingNotFoundSeeds.delete(seedKey);
+        }
+      }
       return {
         ...error.record,
         queryName: drug.name,
         rxcui: drug.rxcui,
+        errorMessage:
+          error.record.errorCode === "NOT_FOUND"
+            ? `No structured FDA drug label found in openFDA for "${drug.name}".`
+            : error.record.errorMessage,
       };
     }
     return fetchOpenFdaLabelUncached(drug);

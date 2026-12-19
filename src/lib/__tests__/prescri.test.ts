@@ -99,7 +99,7 @@ describe("prescri client (fetchPrescriBula)", () => {
     expect(record.found).toBe(true);
     expect(record.genericNames).toEqual(["Varfarina"]);
     expect(record.sections.warnings).toEqual(["Monitorar RNI regularmente."]);
-    expect(record.sections.adverse_reactions).toEqual(["Hemorragia", "Equimose"]);
+    expect(record.sections.adverse_reactions).toBeUndefined();
     expect(record.hasBoxedWarning).toBe(true);
     expect(record.boxedWarningText).toBe("Uso sob prescrição médica.");
   });
@@ -714,5 +714,21 @@ describe("prescri client (searchPrescriDrugs)", () => {
     expect(record.sections.warnings).toEqual([
       "Contraindicado se ClCr < 30 mL/min e idade > 65 anos.",
     ]);
+  });
+
+  it("uses cache: no-store on raw /busca fetches so empty search results are not cached for 7 days", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ resultados: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const suggestions = await searchPrescriDrugs("zzzzinexistente");
+    expect(suggestions).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0];
+    expect((init as RequestInit | undefined)?.cache).toBe("no-store");
   });
 });

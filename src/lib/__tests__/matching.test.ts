@@ -1279,5 +1279,200 @@ describe("matching engine", () => {
       );
       expect(ptBleeding.some((m) => m.riskId === "bleeding_risk")).toBe(true);
     });
+
+    it("guards inorganic mineral salts from bare counterion direct matches while preserving Lithium Carbonate and Warfarin Sodium stripping", () => {
+      // 1. Atorvastatin + Calcium Carbonate must NOT match "atorvastatin calcium" or "calcium channel blockers"
+      const atorvastatin = makeDrug("Atorvastatin");
+      const calciumCarbonate = makeDrug("Calcium Carbonate", {
+        normalizedName: "calcium carbonate",
+      });
+      const atorvCalcReport = buildInteractionReport(
+        [atorvastatin, calciumCarbonate],
+        [
+          makeLabel(atorvastatin, {
+            drug_interactions: [
+              "Atorvastatin calcium exposure may increase when coadministered with calcium channel blockers.",
+            ],
+          }),
+          makeLabel(calciumCarbonate),
+        ],
+        "us"
+      );
+      expect(atorvCalcReport.pairs[0].status).toBe("no_mention_found");
+      expect(atorvCalcReport.pairs[0].matches).toHaveLength(0);
+
+      // 2. Warfarin + Sodium Bicarbonate must NOT match "warfarin sodium"
+      const warfarin = makeDrug("Warfarin");
+      const sodiumBicarb = makeDrug("Sodium Bicarbonate", {
+        normalizedName: "sodium bicarbonate",
+      });
+      const warfBicarbReport = buildInteractionReport(
+        [warfarin, sodiumBicarb],
+        [
+          makeLabel(warfarin, {
+            drug_interactions: [
+              "Warfarin sodium dosage should be individualized based on INR monitoring.",
+            ],
+          }),
+          makeLabel(sodiumBicarb),
+        ],
+        "us"
+      );
+      expect(warfBicarbReport.pairs[0].status).toBe("no_mention_found");
+      expect(warfBicarbReport.pairs[0].matches).toHaveLength(0);
+
+      // 3. BR: Carbonato de Cálcio must NOT match "bloqueadores dos canais de cálcio"
+      const carbonatoCalcio = makeDrug("Carbonato de Cálcio", {
+        rxcui: "",
+        slug: "carbonato-de-calcio",
+        normalizedName: "carbonato de cálcio",
+      });
+      const sinvastatina = makeDrug("Sinvastatina", {
+        rxcui: "",
+        slug: "sinvastatina",
+        normalizedName: "sinvastatina",
+      });
+      const brCalcReport = buildInteractionReport(
+        [carbonatoCalcio, sinvastatina],
+        [
+          makeLabel(carbonatoCalcio),
+          makeLabel(sinvastatina, {
+            drug_interactions: [
+              "O uso concomitante com bloqueadores dos canais de cálcio pode aumentar o risco de miopatia.",
+            ],
+          }),
+        ],
+        "br"
+      );
+      expect(brCalcReport.pairs[0].status).toBe("no_mention_found");
+      expect(brCalcReport.pairs[0].matches).toHaveLength(0);
+
+      // 4. Lithium Carbonate (US) and Carbonato de Lítio (BR) MUST still strip to lithium/litio
+      const lithiumCarbonate = makeDrug("Lithium Carbonate", {
+        normalizedName: "lithium carbonate",
+      });
+      const ibuprofen = makeDrug("Ibuprofen");
+      const usLithiumReport = buildInteractionReport(
+        [lithiumCarbonate, ibuprofen],
+        [
+          makeLabel(lithiumCarbonate),
+          makeLabel(ibuprofen, {
+            drug_interactions: [
+              "NSAIDs can increase plasma lithium levels and reduce renal lithium clearance.",
+            ],
+          }),
+        ],
+        "us"
+      );
+      expect(usLithiumReport.pairs[0].matchType).toBe("direct");
+      expect(
+        usLithiumReport.pairs[0].matches[0]?.primaryMatchedTerm.toLowerCase()
+      ).toBe("lithium");
+
+      // 5. Warfarin Sodium still strips to warfarin
+      const warfarinSodium = makeDrug("Warfarin Sodium", {
+        normalizedName: "warfarin sodium",
+      });
+      const warfSodReport = buildInteractionReport(
+        [warfarinSodium, ibuprofen],
+        [
+          makeLabel(warfarinSodium),
+          makeLabel(ibuprofen, {
+            drug_interactions: [
+              "Concomitant ibuprofen with warfarin increases gastrointestinal bleeding risk.",
+            ],
+          }),
+        ],
+        "us"
+      );
+      expect(warfSodReport.pairs[0].matchType).toBe("direct");
+    });
+
+    it("retains semicolon-joined PK-negative / PD-positive warnings and rescues late warnings past early negative PK mentions", () => {
+      const escitalopram = makeDrug("Escitalopram");
+      const warfarin = makeDrug("Warfarin");
+
+      // 1. Semicolon-joined contrast clause must NOT be truncated before "; however, ... bleeding ... monitor"
+      const semicolonReport = buildInteractionReport(
+        [escitalopram, warfarin],
+        [
+          makeLabel(escitalopram, {
+            drug_interactions: [
+              "Escitalopram did not alter the pharmacokinetics of warfarin; however, because both drugs increase bleeding risk, monitor INR closely.",
+            ],
+          }),
+          makeLabel(warfarin),
+        ],
+        "us"
+      );
+      expect(semicolonReport.pairs[0].status).toBe("mention_found");
+      expect(semicolonReport.pairs[0].matchType).toBe("direct");
+      expect(semicolonReport.pairs[0].matches[0]?.excerpt).toContain(
+        "bleeding risk"
+      );
+
+      // 2. Late Tier 1 direct warning survives 7 early pure-negative PK mentions (past maxExcerpts=6)
+      const padding =
+        "Routine clinical pharmacology notes are provided for reference across healthy volunteer studies. ".repeat(
+          6
+        );
+      const earlyNegativeDirect = Array.from(
+        { length: 7 },
+        (_, i) =>
+          `Study ${i + 1}: Coadministration with warfarin showed no clinically significant pharmacokinetic interaction.${padding}`
+      ).join(" ");
+      const lateDirectWarning =
+        "Clinical Warning: Concomitant use with warfarin is contraindicated without close INR monitoring due to bleeding risk.";
+
+      const lateDirectReport = buildInteractionReport(
+        [escitalopram, warfarin],
+        [
+          makeLabel(escitalopram, {
+            drug_interactions: [`${earlyNegativeDirect} ${lateDirectWarning}`],
+          }),
+          makeLabel(warfarin),
+        ],
+        "us"
+      );
+      expect(lateDirectReport.pairs[0].status).toBe("mention_found");
+      expect(lateDirectReport.pairs[0].matchType).toBe("direct");
+      expect(lateDirectReport.pairs[0].matches[0]?.excerpt).toContain(
+        "bleeding risk"
+      );
+
+      // 3. Late Tier 2 class warning survives 5 early pure-negative PK mentions (past old maxExcerpts=4)
+      const ibuprofen = makeDrug("Ibuprofen");
+      const earlyNegativeClass = Array.from(
+        { length: 5 },
+        (_, i) =>
+          `Study ${i + 1}: Coadministration with NSAIDs showed no significant pharmacokinetic interaction.${padding}`
+      ).join(" ");
+      const lateClassWarning =
+        "Concomitant use of NSAIDs increases the risk of severe gastrointestinal bleeding and requires monitoring.";
+
+      const lateClassReport = buildInteractionReport(
+        [escitalopram, ibuprofen],
+        [
+          makeLabel(
+            escitalopram,
+            {
+              drug_interactions: [`${earlyNegativeClass} ${lateClassWarning}`],
+            },
+            { pharmClasses: ["Selective Serotonin Reuptake Inhibitor"] }
+          ),
+          makeLabel(
+            ibuprofen,
+            {},
+            { pharmClasses: ["Nonsteroidal Anti-inflammatory Drug"] }
+          ),
+        ],
+        "us"
+      );
+      expect(lateClassReport.pairs[0].status).toBe("mention_found");
+      expect(lateClassReport.pairs[0].matchType).toBe("class");
+      expect(lateClassReport.pairs[0].matches[0]?.excerpt).toContain(
+        "gastrointestinal bleeding"
+      );
+    });
   });
 });

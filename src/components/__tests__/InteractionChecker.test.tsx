@@ -356,4 +356,62 @@ describe("InteractionChecker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove Ibuprofen" }));
     expect(window.location.search).toBe("?region=us");
   });
+
+  it("updates ?drugs= in the URL immediately when adding chips via search", async () => {
+    vi.useFakeTimers();
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("q=warfarin&")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            suggestions: [
+              {
+                rxcui: "11289",
+                name: "Warfarin",
+                normalizedName: "warfarin",
+                displayLabel: "Warfarin",
+              },
+            ],
+          }),
+        } as Response);
+      }
+      if (url.includes("q=aspirin&")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            suggestions: [
+              {
+                rxcui: "1191",
+                name: "Aspirin",
+                normalizedName: "aspirin",
+                displayLabel: "Aspirin",
+              },
+            ],
+          }),
+        } as Response);
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    render(<InteractionChecker region="us" />);
+
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "warfarin" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260);
+    });
+    fireEvent.click(screen.getByRole("option", { name: /Warfarin/i }));
+    expect(window.location.search).toBe("?region=us&drugs=warfarin");
+
+    fireEvent.change(input, { target: { value: "aspirin" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260);
+    });
+    fireEvent.click(screen.getByRole("option", { name: /Aspirin/i }));
+    expect(window.location.search).toBe("?region=us&drugs=warfarin,aspirin");
+  });
 });

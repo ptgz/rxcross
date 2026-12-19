@@ -23,7 +23,7 @@ Skip the empty search box and open a pre-populated cross-reference dossier direc
 
 ## Overview & Stack
 
-- **Framework:** Next.js 16 (App Router, Route Handlers, native `fetch` caching with 7-day `revalidate: 604800`)
+- **Framework:** Next.js 16 (App Router, Route Handlers, `unstable_cache` / `fetch` caching with 7-day `revalidate: 604800` and 1-hour `NOT_FOUND` negative caching)
 - **Language:** TypeScript
 - **Styling:** Tailwind CSS v4 with editorial clinical typography (**Newsreader** + **IBM Plex Sans**)
 - **Testing:** `Vitest` + `happy-dom` + `@testing-library/react` (unit tests for matching, deduplication, shared risks, cross-sensitivity guards, cross-region drug alias heuristics, API routes, and React component interaction flows)
@@ -31,7 +31,7 @@ Skip the empty search box and open a pre-populated cross-reference dossier direc
 - **Data Sources:**
   - **US (`US (FDA)`):**
     - **NLM Clinical Tables Drug Ingredients API + RxNorm REST API (NLM/NIH)** — single-request active ingredient prefix autocomplete (`clinicaltables.nlm.nih.gov/api/drug_ingredients/v3/search`) with RxNorm `IN`/`MIN` normalization and `RxCUI` fallback
-    - **openFDA Drug Label API** — structured official FDA prescribing information (`drug_interactions`, `warnings` / `warnings_and_cautions`, `contraindications`, `boxed_warning`, and `adverse_reactions`)
+    - **openFDA Drug Label API** — structured official FDA prescribing information (`drug_interactions`, OTC `ask_doctor_or_pharmacist` / `do_not_use`, `warnings` / `warnings_and_cautions`, `contraindications`, and `boxed_warning`)
   - **BR (`BR (ANVISA)`):**
     - **ANVISA via Prescri API (`remedios.prescri.com.br/api/public/v1`)** — Brazilian medication/active-ingredient search (`/busca`) and structured *bula* sections (`/bulas/{slug}`)
 
@@ -42,9 +42,9 @@ Skip the empty search box and open a pre-populated cross-reference dossier direc
 The National Library of Medicine **discontinued the RxNav Drug Interaction API in January 2024**. Rather than relying on deprecated endpoints, proprietary commercial databases, or maintaining a custom database, **RxCross** combines two active, authoritative public APIs:
 
 1. **NLM Clinical Tables Drug Ingredients API (`/api/drug_ingredients/v3/search`) + RxNorm API (`/REST/approximateTerm.json` and `/REST/rxcui/{id}/properties.json`)** — Clinical Tables powers fast single-request prefix autocomplete for RxNorm active ingredients (`IN`), with an RxNorm `/approximateTerm.json` + `/properties.json` fallback when primary hits are sparse (typos and multi-ingredient `MIN` combinations). Results are strictly filtered to `IN` and `MIN`, discarding dosage-form and packaged product types (`DFG`, `SCD`, `SBD`, `SCDG`, `SCDF`, `GPCK`, `BPCK`) for clean autocomplete and accurate openFDA matching.
-2. **openFDA Drug Label API (`/drug/label.json`)** — queried in parallel (`Promise.all`) for every selected medication. In addition to the structured labeling sections (`drug_interactions`, `contraindications`, `warnings`, `boxed_warning`, `adverse_reactions`), the backend extracts each drug's **Established Pharmacologic Class** (`openfda.pharm_class_epc`) to power multi-tier interaction detection.
+2. **openFDA Drug Label API (`/drug/label.json`)** — queried in parallel (`Promise.all`) for every selected medication. In addition to the structured labeling sections (`drug_interactions`, OTC `ask_doctor_or_pharmacist` / `do_not_use`, `contraindications`, `warnings`, and `boxed_warning`), the backend extracts each drug's **Established Pharmacologic Class** (`openfda.pharm_class_epc`) to power multi-tier interaction detection.
 
-All external requests use Next.js native server caching (`next: { revalidate: 604800 }`, 7 days) to minimize latency and respect public API rate limits without requiring a database.
+Upstream label lookups and non-empty autocomplete responses use Next.js server caching (`unstable_cache` with 7-day `revalidate: 604800` for slim openFDA `DrugLabelRecord` entries and non-empty autocomplete results, 1-hour `revalidate: 3600` for deterministic openFDA `NOT_FOUND` records, and 7-day `fetch` caching for ANVISA *bulas*) while keeping transient errors and empty searches uncached—minimizing latency and respecting public API rate limits without requiring a database.
 
 ---
 
@@ -98,10 +98,11 @@ src/
 │   └── twitter-image.tsx          # Dynamic Twitter/X summary card image
 ├── components/
 │   ├── __tests__/
-│   │   ├── DrugSearchInput.test.tsx     # Component tests for autocomplete abort/cache & multi-drug errors
-│   │   ├── InteractionChecker.test.tsx  # Component tests for check abort, 429 contract & URL hydration
-│   │   ├── ResultsDossier.test.tsx      # Component tests for match-tier filter pills
-│   │   └── RxCrossWorkspace.test.tsx    # Component tests for region switching & handoff flows
+│   │   ├── DrugSearchInput.test.tsx     # Component tests for autocomplete abort/cache, dismissal & multi-drug errors
+│   │   ├── HighlightedExcerpt.test.tsx  # Component tests for diacritic-insensitive & overlapping highlighting
+│   │   ├── InteractionChecker.test.tsx  # Component tests for check abort, 429 contract & URL hydration/sync
+│   │   ├── ResultsDossier.test.tsx      # Component tests for tier filters, print/PDF & shared-risk toggles
+│   │   └── RxCrossWorkspace.test.tsx    # Component tests for region switching, handoff & popstate flows
 │   ├── DisclaimerBar.tsx          # Dynamic US/BR educational disclaimer footer
 │   ├── DrugSearchInput.tsx        # Keyboard-accessible RxNorm / ANVISA autocomplete
 │   ├── HighlightedExcerpt.tsx     # Accent-insensitive term highlighting inside label excerpts
@@ -124,12 +125,12 @@ src/
     ├── drug-aliases.ts            # Cross-region EN↔PT alias map and orthography heuristics
     ├── i18n.ts                    # Bilingual EN / PT-BR UI copy dictionary
     ├── interactions.ts            # Multi-tier cross-check engine, dedup & excerpt extraction
-    ├── openfda.ts                 # openFDA client + EPC extraction (7-day cache, revalidate: 604800)
+    ├── openfda.ts                 # openFDA client + EPC extraction (unstable_cache: 7-day found, 1-hour NOT_FOUND)
     ├── pharm-classes.ts           # EPC & Portuguese class normalization and synonym map
-    ├── prescri.ts                 # Prescri ANVISA API client (/busca & /bulas/{slug}, 7-day cache)
+    ├── prescri.ts                 # Prescri ANVISA API client (/busca unstable_cache & /bulas/{slug}, 7-day cache)
     ├── rate-limit.ts              # Zero-dependency in-memory per-IP rate limiter for API routes
     ├── region.ts                  # Geo (x-vercel-ip-country) & Accept-Language region resolution
-    ├── rxnorm.ts                  # NLM Clinical Tables + RxNorm IN/MIN client (7-day cache)
+    ├── rxnorm.ts                  # NLM Clinical Tables + RxNorm IN/MIN client (7-day unstable_cache for non-empty hits)
     ├── share-url.ts               # Shareable ?region=...&drugs=... URL parsing & serialization
     ├── shared-risks.ts            # Shared additive risk & pathway profiles (EN / PT-BR)
     ├── social-image.tsx           # Shared ImageResponse layout for OG / Twitter previews

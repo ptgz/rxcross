@@ -5,11 +5,6 @@ export const OG_IMAGE_SIZE = {
   height: 630,
 };
 
-export const OG_IMAGE_ALT =
-  "RxCross — Official FDA & ANVISA drug label cross-reference";
-
-export const OG_IMAGE_CONTENT_TYPE = "image/png";
-
 const FEATURE_TAGS = [
   "Direct mentions",
   "Pharmacologic class",

@@ -189,16 +189,18 @@ export function InteractionChecker({
     checkAbortRef.current = null;
     setIsChecking(false);
     onCancelRegionSwitch?.();
-    setSelectedDrugs((prev) => {
-      if (prev.length >= MAX_DRUGS) return prev;
-      const next = [...prev];
+    if (selectedDrugs.length < MAX_DRUGS) {
+      const nextDrugs = [...selectedDrugs];
       for (const drug of drugsToAdd) {
-        if (next.length >= MAX_DRUGS) break;
-        if (next.some((d) => isSameSelectedDrug(d, drug))) continue;
-        next.push(drug);
+        if (nextDrugs.length >= MAX_DRUGS) break;
+        if (nextDrugs.some((d) => isSameSelectedDrug(d, drug))) continue;
+        nextDrugs.push(drug);
       }
-      return next.length === prev.length ? prev : next;
-    });
+      if (nextDrugs.length !== selectedDrugs.length) {
+        setSelectedDrugs(nextDrugs);
+        replaceShareUrl(region, nextDrugs);
+      }
+    }
     setReport(null);
     setErrorMessage(null);
     onClearExternalError?.();

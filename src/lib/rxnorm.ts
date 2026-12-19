@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import type { DrugSuggestion } from "./types";
 
 const RXNORM_BASE_URL = "https://rxnav.nlm.nih.gov/REST";
@@ -124,18 +125,57 @@ export function normalizeDrugName(rawName: string): string {
   return cleaned;
 }
 
+export const BARE_MINERAL_BASES = new Set([
+  "sodium",
+  "potassium",
+  "calcium",
+  "magnesium",
+  "aluminum",
+  "aluminium",
+  "ferrous",
+  "ferric",
+  "iron",
+  "zinc",
+]);
+
 /**
  * Removes common pharmaceutical salt forms to improve openFDA matching
- * (e.g., "warfarin sodium" -> "warfarin").
+ * (e.g., "warfarin sodium" -> "warfarin"), while refusing to collapse
+ * inorganic/mineral salts down to bare counterion elements (e.g.,
+ * "calcium carbonate" stays "calcium carbonate", whereas "lithium carbonate"
+ * still strips to "lithium").
  */
 export function stripSaltSuffix(name: string): string {
-  const words = name.trim().toLowerCase().split(/\s+/);
-  if (words.length <= 1) return name.trim().toLowerCase();
+  const trimmed = name.trim().toLowerCase();
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return trimmed;
 
   while (words.length > 1 && SALT_SUFFIXES.includes(words[words.length - 1])) {
+    const candidate = words.slice(0, -1).join(" ");
+    if (BARE_MINERAL_BASES.has(candidate)) {
+      break;
+    }
     words.pop();
   }
   return words.join(" ");
+}
+
+/**
+ * Returns true when `candidate` is an inorganic salt whose leading element is `bareBase`
+ * followed exclusively by recognized salt suffixes (e.g., "potassium chloride" for "potassium"),
+ * preventing organic drug salts like "losartan potassium" from matching bare "potassium".
+ */
+export function isBareMineralSaltOf(
+  candidate: string,
+  bareBase: string
+): boolean {
+  const normalizedBase = bareBase.trim().toLowerCase();
+  if (!BARE_MINERAL_BASES.has(normalizedBase)) return false;
+
+  const words = candidate.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length < 2 || words[0] !== normalizedBase) return false;
+
+  return words.slice(1).every((word) => SALT_SUFFIXES.includes(word));
 }
 
 export function toTitleCase(text: string): string {
@@ -153,7 +193,7 @@ async function fetchRxNormJson<T>(
 ): Promise<T | null> {
   const response = await fetch(url, {
     headers: { Accept: "application/json" },
-    next: { revalidate: CACHE_TTL_SECONDS },
+    cache: "no-store",
     signal: AbortSignal.timeout(timeoutMs),
   });
 
@@ -194,20 +234,34 @@ async function resolveRxcuiProperties(
   return { props: null, failed: false };
 }
 
-/**
- * Searches NLM Clinical Tables (primary prefix autocomplete for RxNorm active ingredients)
- * with RxNorm `/approximateTerm.json` + `/properties.json` fallback when primary hits are sparse.
- * Reports `partialFailure` so HTTP routes can avoid long-TTL edge caching on degraded responses.
- */
-export async function searchRxNormDrugsWithMeta(query: string): Promise<{
+interface RxNormSearchMetaResult {
   suggestions: DrugSuggestion[];
   partialFailure: boolean;
-}> {
-  const normalizedQuery = query.trim().toLowerCase();
-  if (normalizedQuery.length < 2) {
-    return { suggestions: [], partialFailure: false };
-  }
+}
 
+class UncacheableRxNormResult extends Error {
+  readonly result: RxNormSearchMetaResult;
+
+  constructor(result: RxNormSearchMetaResult) {
+    super("UNCACHEABLE_RXNORM_RESULT");
+    this.name = "UncacheableRxNormResult";
+    this.result = result;
+  }
+}
+
+class UpstreamRxNormError extends Error {
+  readonly upstreamError: unknown;
+
+  constructor(upstreamError: unknown) {
+    super("UPSTREAM_RXNORM_ERROR");
+    this.name = "UpstreamRxNormError";
+    this.upstreamError = upstreamError;
+  }
+}
+
+async function searchRxNormDrugsWithMetaUncached(
+  normalizedQuery: string
+): Promise<RxNormSearchMetaResult> {
   const clinicalTablesUrl = `${CLINICAL_TABLES_BASE_URL}?terms=${encodeURIComponent(
     normalizedQuery
   )}&df=code,name&maxList=${CLINICAL_TABLES_MAX_LIST}`;
@@ -370,6 +424,50 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
     suggestions: collected.slice(0, MAX_SUGGESTIONS),
     partialFailure,
   };
+}
+
+const getCachedRxNormSearch = unstable_cache(
+  async (normalizedQuery: string): Promise<RxNormSearchMetaResult> => {
+    let result: RxNormSearchMetaResult;
+    try {
+      result = await searchRxNormDrugsWithMetaUncached(normalizedQuery);
+    } catch (error) {
+      throw new UpstreamRxNormError(error);
+    }
+    if (result.suggestions.length === 0 || result.partialFailure) {
+      throw new UncacheableRxNormResult(result);
+    }
+    return result;
+  },
+  ["rxnorm-drugs-v1"],
+  { revalidate: CACHE_TTL_SECONDS }
+);
+
+/**
+ * Searches NLM Clinical Tables (primary prefix autocomplete for RxNorm active ingredients)
+ * with RxNorm `/approximateTerm.json` + `/properties.json` fallback when primary hits are sparse.
+ * Only caches non-empty, non-degraded suggestion lists for 7 days via `unstable_cache` so
+ * empty or degraded responses honor `/api/drugs`'s short/no-store cache headers.
+ */
+export async function searchRxNormDrugsWithMeta(
+  query: string
+): Promise<RxNormSearchMetaResult> {
+  const normalizedQuery = query.trim().toLowerCase();
+  if (normalizedQuery.length < 2) {
+    return { suggestions: [], partialFailure: false };
+  }
+
+  try {
+    return await getCachedRxNormSearch(normalizedQuery);
+  } catch (error) {
+    if (error instanceof UncacheableRxNormResult) {
+      return error.result;
+    }
+    if (error instanceof UpstreamRxNormError) {
+      throw error.upstreamError;
+    }
+    return searchRxNormDrugsWithMetaUncached(normalizedQuery);
+  }
 }
 
 /**

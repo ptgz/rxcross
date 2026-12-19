@@ -376,4 +376,90 @@ describe("POST /api/check execution paths", () => {
     expect(data.summary?.drugsNotFound).toBe(2);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
+
+  it("returns 200 with a valid BR interaction report on ANVISA/Prescri happy path", async () => {
+    vi.stubEnv("PRESCRI_API_KEY", "test-prescri-key");
+
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith("/bulas/escitalopram")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              dados: {
+                principio: { nome: "Escitalopram" },
+                secoes: [
+                  {
+                    codigo: "advertencias",
+                    conteudo:
+                      "Escitalopram pode causar prolongamento do intervalo QT dose-dependente.",
+                  },
+                ],
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      if (url.endsWith("/bulas/azitromicina")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              dados: {
+                principio: { nome: "Azitromicina" },
+                secoes: [
+                  {
+                    codigo: "advertencias",
+                    conteudo:
+                      "Prolongamento do intervalo QT e torsades de pointes foram relatados com macrolídeos.",
+                  },
+                ],
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await POST(
+      createJsonRequest({
+        region: "br",
+        drugs: [
+          { name: "Escitalopram", slug: "escitalopram" },
+          { name: "Azitromicina", slug: "azitromicina" },
+        ],
+      })
+    );
+    const data = (await response.json()) as {
+      region: string;
+      drugs: Array<{ name: string; foundInOpenFda: boolean }>;
+      pairs: Array<{ status: string; matchType: string; matches: unknown[] }>;
+      summary: { pairsWithMentions: number; sharedRiskPairs: number };
+    };
+
+    expect(response.status).toBe(200);
+    expect(data.region).toBe("br");
+    expect(data.drugs.every((d) => d.foundInOpenFda)).toBe(true);
+    expect(data.pairs[0]?.status).toBe("mention_found");
+    expect(data.pairs[0]?.matchType).toBe("shared_risk");
+    expect(data.summary.pairsWithMentions).toBe(1);
+    expect(data.summary.sharedRiskPairs).toBe(1);
+  });
+
+  it("returns 400 when duplicate drug entries collapse to fewer than 2 distinct medications", async () => {
+    const response = await POST(
+      createJsonRequest({
+        region: "us",
+        drugs: [{ name: "Warfarin" }, { name: "warfarin" }],
+      })
+    );
+    const data = (await response.json()) as { error?: string };
+
+    expect(response.status).toBe(400);
+    expect(data.error).toMatch(/at least 2 distinct medications/i);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
 });

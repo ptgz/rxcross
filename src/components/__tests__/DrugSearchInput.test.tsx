@@ -386,4 +386,79 @@ describe("DrugSearchInput", () => {
     );
     expect(multiSignal?.aborted).toBe(true);
   });
+
+  it("closes the dropdown on Tab, outside blur, and pointerdown while preserving option clicks inside the container", async () => {
+    vi.useFakeTimers();
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        suggestions: [
+          {
+            rxcui: "11289",
+            name: "Warfarin",
+            normalizedName: "warfarin",
+            displayLabel: "Warfarin",
+          },
+        ],
+      }),
+    } as Response);
+
+    const onSelect = vi.fn();
+
+    render(
+      <div>
+        <DrugSearchInput
+          region="us"
+          selectedDrugs={[]}
+          maxDrugs={8}
+          onSelect={onSelect}
+        />
+        <button type="button">Outside control</button>
+      </div>
+    );
+
+    const input = screen.getByRole("combobox");
+    const outsideButton = screen.getByRole("button", { name: "Outside control" });
+
+    fireEvent.change(input, { target: { value: "wa" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260);
+    });
+    expect(screen.getByRole("option", { name: /Warfarin/i })).toBeTruthy();
+
+    // 1. Tab closes dropdown
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(screen.queryByRole("option", { name: /Warfarin/i })).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+
+    // Reopen on focus
+    fireEvent.focus(input);
+    const option = screen.getByRole("option", { name: /Warfarin/i });
+    expect(option).toBeTruthy();
+
+    // 2. Blur moving focus inside container (e.g., iOS tap on option) keeps dropdown open
+    fireEvent.blur(input, { relatedTarget: option });
+    expect(screen.getByRole("option", { name: /Warfarin/i })).toBeTruthy();
+
+    // 3. Blur moving focus outside container closes dropdown
+    fireEvent.blur(input, { relatedTarget: outsideButton });
+    expect(screen.queryByRole("option", { name: /Warfarin/i })).toBeNull();
+
+    // Reopen and close via pointerdown outside (iOS Safari background tap)
+    fireEvent.focus(input);
+    expect(screen.getByRole("option", { name: /Warfarin/i })).toBeTruthy();
+    fireEvent.pointerDown(outsideButton);
+    expect(screen.queryByRole("option", { name: /Warfarin/i })).toBeNull();
+
+    // Reopen and verify mouse selection still works cleanly
+    fireEvent.focus(input);
+    const selectableOption = screen.getByRole("option", { name: /Warfarin/i });
+    fireEvent.mouseDown(selectableOption);
+    fireEvent.click(selectableOption);
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ rxcui: "11289", normalizedName: "warfarin" })
+    );
+  });
 });

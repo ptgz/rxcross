@@ -347,18 +347,47 @@ const CROSS_SENSITIVITY_CUES = [
 const CONCOMITANT_USE_GUARD_REGEX =
   /(?<![a-z0-9])(?:concomitant(?:ly)?|coadministr\w*|co-administr\w*|concurrent(?:ly)?|simultane\w*|contraindicated with|combined with|in combination with|given with|taken with|(?<!after\s)taking [^.]{0,40} with|contraindicad[oa] com|uso concomitante|administracao concomitante|uso simultaneo|em combinacao com|associad[oa] com|administrad[oa] com)(?![a-z0-9])/i;
 
-export function hasConcomitantCue(text: string): boolean {
-  if (!text) return false;
-  const folded = foldDiacritics(text).toLowerCase();
-  return CONCOMITANT_USE_GUARD_REGEX.test(folded);
-}
-
 const CROSS_SENSITIVITY_CUE_REGEX = new RegExp(
   `(?<![a-z0-9])(?:${CROSS_SENSITIVITY_CUES.map((c) =>
     c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   ).join("|")})(?![a-z0-9])`,
   "i"
 );
+
+const SENTENCE_CONTEXT_WINDOW_CHARS = 260;
+
+/**
+ * Extracts a sentence-bounded context around a match without splitting on semicolons,
+ * so semicolon-joined contrast clauses (e.g., "...no pharmacokinetic interaction;
+ * however, monitor for bleeding") remain intact for negative-study filtering.
+ */
+function extractSentenceContext(
+  text: string,
+  matchStart: number,
+  matchEnd: number
+): string {
+  const rawStart = Math.max(0, matchStart - SENTENCE_CONTEXT_WINDOW_CHARS);
+  const rawEnd = Math.min(text.length, matchEnd + SENTENCE_CONTEXT_WINDOW_CHARS);
+
+  let before = text.slice(rawStart, matchStart);
+  let after = text.slice(matchEnd, rawEnd);
+
+  const backwardBoundary = /(?:\r?\n|[•▪◦]|[.!?]\s+|\b\d+\.\d+\s+)/g;
+  let lastBoundaryEnd = 0;
+  let bMatch: RegExpExecArray | null;
+  while ((bMatch = backwardBoundary.exec(before)) !== null) {
+    lastBoundaryEnd = bMatch.index + bMatch[0].length;
+  }
+  before = before.slice(lastBoundaryEnd);
+
+  const forwardBoundary = /(?:\r?\n|[•▪◦]|[.!?](?:\s|$)|\b\d+\.\d+\s+)/;
+  const fMatch = forwardBoundary.exec(after);
+  if (fMatch) {
+    after = after.slice(0, fMatch.index);
+  }
+
+  return `${before}${text.slice(matchStart, matchEnd)}${after}`.trim();
+}
 
 /**
  * Extracts a tight, sentence- and section-bounded clause around a match so
@@ -587,27 +616,92 @@ const PT_SALT_SUFFIXES = new Set([
   "trometamol",
 ]);
 
+export const BARE_PT_MINERAL_BASES = new Set([
+  "sodio",
+  "potassio",
+  "calcio",
+  "magnesio",
+  "aluminio",
+  "ferro",
+  "ferroso",
+  "ferrico",
+  "zinco",
+]);
+
+const PT_INORGANIC_ANIONS = new Set([
+  "cloreto",
+  "bicarbonato",
+  "carbonato",
+  "hidroxido",
+  "oxido",
+  "sulfato",
+  "bissulfato",
+  "hidrogenossulfato",
+  "fosfato",
+  "citrato",
+  "gluconato",
+  "acetato",
+  "lactato",
+  "nitrato",
+  "brometo",
+  "iodeto",
+  "fluoreto",
+  "fumarato",
+  "hemifumarato",
+  "maleato",
+  "tartarato",
+  "hemitartarato",
+  "succinato",
+  "mesilato",
+  "besilato",
+  "oxalato",
+  "cloridrato",
+  "dicloridrato",
+  "bromidrato",
+]);
+
 const PT_PREPOSITIONAL_SALT_SUFFIX_RE =
   /\s+de\s+(?:sodio|potassio|calcio|magnesio)$/;
 
-function stripPortugueseSalt(value: string): string {
-  let folded = foldDiacritics(value).toLowerCase().replace(/\s+/g, " ").trim();
+export function stripPortugueseSalt(value: string): string {
+  const original = foldDiacritics(value)
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  let folded = original;
+  let preservedInorganicSalt = false;
+
   for (const prefix of PT_SALT_PREFIXES) {
     if (folded.startsWith(prefix)) {
-      folded = folded.slice(prefix.length).trim();
+      const remainder = folded.slice(prefix.length).trim();
+      if (remainder && BARE_PT_MINERAL_BASES.has(remainder)) {
+        preservedInorganicSalt = true;
+      } else if (remainder) {
+        folded = remainder;
+      }
       break;
     }
   }
+
   const words = folded.split(/\s+/).filter(Boolean);
   while (words.length > 1 && PT_SALT_SUFFIXES.has(words[words.length - 1])) {
+    const candidate = words.slice(0, -1).join(" ");
+    if (BARE_PT_MINERAL_BASES.has(candidate)) {
+      break;
+    }
     words.pop();
   }
+
   let stripped = words.join(" ");
-  if (PT_PREPOSITIONAL_SALT_SUFFIX_RE.test(stripped)) {
+  if (!preservedInorganicSalt && PT_PREPOSITIONAL_SALT_SUFFIX_RE.test(stripped)) {
     const candidate = stripped
       .replace(PT_PREPOSITIONAL_SALT_SUFFIX_RE, "")
       .trim();
-    if (candidate) {
+    if (
+      candidate &&
+      !BARE_PT_MINERAL_BASES.has(candidate) &&
+      !PT_INORGANIC_ANIONS.has(candidate)
+    ) {
       stripped = candidate;
     }
   }
@@ -684,6 +778,9 @@ function buildDirectSearchTerms(
   return Array.from(rawCandidates).sort((a, b) => b.length - a.length);
 }
 
+const EXCERPT_CANDIDATE_POOL = 24;
+const MAX_DIRECT_EXCERPTS_PER_SECTION = 6;
+
 /**
  * Extracts readable, sentence-aware excerpts around accent- and case-insensitive
  * word-boundary regex matches in a drug label section.
@@ -691,12 +788,13 @@ function buildDirectSearchTerms(
 function extractExcerptsFromText(
   text: string,
   terms: string[],
-  maxExcerpts = 2
+  maxExcerpts = EXCERPT_CANDIDATE_POOL
 ): Array<{
   excerpt: string;
   matchedTerms: string[];
   primaryMatchedTerm: string;
   contextWindow: string;
+  sentenceContext: string;
 }> {
   if (!text || terms.length === 0) return [];
 
@@ -737,6 +835,7 @@ function extractExcerptsFromText(
     matchedTerms: string[];
     primaryMatchedTerm: string;
     contextWindow: string;
+    sentenceContext: string;
   }> = [];
   const usedRanges: Array<[number, number]> = [];
 
@@ -770,12 +869,14 @@ function extractExcerptsFromText(
     }
 
     const contextWindow = extractCrossSensitivityContext(text, m.index, m.end);
+    const sentenceContext = extractSentenceContext(text, m.index, m.end);
 
     results.push({
       excerpt: snippet,
       matchedTerms: Array.from(snippetTerms),
       primaryMatchedTerm: m.term,
       contextWindow,
+      sentenceContext,
     });
   }
 
@@ -814,15 +915,24 @@ export function findDirectionalMatches(
     const isContraindicationOrWarning =
       sectionCategory === "contraindication" || sectionCategory === "warning";
 
-    // Tier 1: Direct literal drug mention
+    // Tier 1: Direct literal drug mention (filter negative PK & score before capping)
     if (directTerms.length > 0) {
-      const excerpts = extractExcerptsFromText(combinedText, directTerms, 6);
+      const excerpts = extractExcerptsFromText(
+        combinedText,
+        directTerms,
+        EXCERPT_CANDIDATE_POOL
+      );
+      const sectionDirectCandidates: LabelExcerptMatch[] = [];
+      const seenDirectKeys = new Set<string>();
+
       for (const item of excerpts) {
-        if (isPureNegativeInteractionStatement(item.contextWindow)) continue;
+        if (isPureNegativeInteractionStatement(item.sentenceContext)) continue;
 
         const excerptKey = normalizeExcerptKey(section, item.excerpt);
-        if (seenExcerpts.has(excerptKey)) continue;
-        seenExcerpts.add(excerptKey);
+        if (seenExcerpts.has(excerptKey) || seenDirectKeys.has(excerptKey)) {
+          continue;
+        }
+        seenDirectKeys.add(excerptKey);
 
         const matchType: ExcerptMatchType =
           isContraindicationOrWarning &&
@@ -830,7 +940,7 @@ export function findDirectionalMatches(
             ? "cross_sensitivity"
             : "direct";
 
-        directMatches.push({
+        sectionDirectCandidates.push({
           sourceDrugName: sourceDrug.name,
           targetDrugName: targetDrug.name,
           matchType,
@@ -844,18 +954,46 @@ export function findDirectionalMatches(
           sourceDailyMedUrl: sourceLabel.dailyMedUrl,
         });
       }
+
+      sectionDirectCandidates.sort((a, b) => {
+        if (a.matchType !== b.matchType) {
+          return a.matchType === "direct" ? -1 : 1;
+        }
+        const scoreDiff =
+          scoreDirectMatchExcerpt(b.excerpt) - scoreDirectMatchExcerpt(a.excerpt);
+        if (scoreDiff !== 0) return scoreDiff;
+        return (
+          getCleanedExcerptLength(b.excerpt) - getCleanedExcerptLength(a.excerpt)
+        );
+      });
+
+      const keptDirect = sectionDirectCandidates.slice(
+        0,
+        MAX_DIRECT_EXCERPTS_PER_SECTION
+      );
+      for (const match of keptDirect) {
+        seenExcerpts.add(normalizeExcerptKey(section, match.excerpt));
+        directMatches.push(match);
+      }
     }
 
-    // Tier 2: Pharmacological class-level mention (cap at 2 best-scored excerpts per section)
+    // Tier 2: Pharmacological class-level mention (filter negative PK & score before capping at 2 per section)
     const sectionClassMatches: LabelExcerptMatch[] = [];
+    const seenClassKeys = new Set<string>();
     for (const group of classGroups) {
-      const excerpts = extractExcerptsFromText(combinedText, group.terms, 4);
+      const excerpts = extractExcerptsFromText(
+        combinedText,
+        group.terms,
+        EXCERPT_CANDIDATE_POOL
+      );
       for (const item of excerpts) {
-        if (isPureNegativeInteractionStatement(item.contextWindow)) continue;
+        if (isPureNegativeInteractionStatement(item.sentenceContext)) continue;
 
         const excerptKey = normalizeExcerptKey(section, item.excerpt);
-        if (seenExcerpts.has(excerptKey)) continue;
-        seenExcerpts.add(excerptKey);
+        if (seenExcerpts.has(excerptKey) || seenClassKeys.has(excerptKey)) {
+          continue;
+        }
+        seenClassKeys.add(excerptKey);
 
         const matchType: ExcerptMatchType =
           isContraindicationOrWarning &&
@@ -891,7 +1029,11 @@ export function findDirectionalMatches(
         getCleanedExcerptLength(b.excerpt) - getCleanedExcerptLength(a.excerpt)
       );
     });
-    classMatches.push(...sectionClassMatches.slice(0, 2));
+    const keptClass = sectionClassMatches.slice(0, 2);
+    for (const match of keptClass) {
+      seenExcerpts.add(normalizeExcerptKey(section, match.excerpt));
+      classMatches.push(match);
+    }
   }
 
   classMatches.sort((a, b) => {

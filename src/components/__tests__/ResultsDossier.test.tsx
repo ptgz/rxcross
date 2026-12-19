@@ -524,4 +524,108 @@ describe("ResultsDossier", () => {
       "No structured clinical sections found"
     );
   });
+
+  it("expands filtered pairs on native beforeprint (Ctrl/Cmd+P) and restores the active filter on afterprint", () => {
+    render(<ResultsDossier report={makeTierFilterFixture()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Direct \(1\)/i }));
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(
+      screen.queryByText(/Escitalopram may cause dose-dependent/i)
+    ).toBeNull();
+
+    // Native Ctrl/Cmd+P fires beforeprint without clicking Export PDF
+    fireEvent(window, new Event("beforeprint"));
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    expect(
+      screen.getByText(/Escitalopram may cause dose-dependent/i)
+    ).toBeTruthy();
+
+    fireEvent(window, new Event("afterprint"));
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(
+      screen.queryByText(/Escitalopram may cause dose-dependent/i)
+    ).toBeNull();
+  });
+
+  it("copies the canonical share URL and shows Link copied feedback", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(<ResultsDossier report={makeTierFilterFixture()} />);
+
+    const copyButton = screen.getByRole("button", { name: /Copy link/i });
+    fireEvent.click(copyButton);
+
+    expect(
+      await screen.findByRole("button", { name: /Link copied/i })
+    ).toBeTruthy();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0]?.[0]).toContain(
+      "?region=us&drugs=warfarin,ibuprofen,escitalopram,azithromycin"
+    );
+  });
+
+  it("collapses secondary shared risks under an Additional shared risks toggle when primary direct/class matches exist", () => {
+    const fixture = makeTierFilterFixture();
+    // Add a secondary shared_risk match onto the direct-mention pair
+    fixture.pairs[0].matches.push({
+      sourceDrugName: "Warfarin",
+      targetDrugName: "Ibuprofen",
+      matchType: "shared_risk",
+      riskId: "hepatotoxicity",
+      riskLabel: "Hepatotoxicity / liver injury",
+      riskCategory: "organ_toxicity",
+      sharedRiskEvidence: {
+        drugA: {
+          drugName: "Warfarin",
+          section: "warnings",
+          sectionCategory: "warning",
+          sectionLabel: "Warnings & Precautions",
+          excerpt: "Rare hepatotoxicity has been reported with warfarin.",
+          matchedTerms: ["hepatotoxicity"],
+          primaryMatchedTerm: "hepatotoxicity",
+          dailyMedUrl: null,
+        },
+        drugB: {
+          drugName: "Ibuprofen",
+          section: "warnings",
+          sectionCategory: "warning",
+          sectionLabel: "Warnings & Precautions",
+          excerpt: "Severe liver injury can occur with NSAIDs.",
+          matchedTerms: ["liver injury"],
+          primaryMatchedTerm: "liver injury",
+          dailyMedUrl: null,
+        },
+      },
+      primaryMatchedTerm: "hepatotoxicity",
+      section: "warnings",
+      sectionCategory: "warning",
+      sectionLabel: "Warnings & Precautions",
+      excerpt: "Rare hepatotoxicity has been reported with warfarin.",
+      matchedTerms: ["hepatotoxicity", "liver injury"],
+      sourceDailyMedUrl: null,
+    });
+
+    render(<ResultsDossier report={fixture} />);
+
+    const toggleButton = screen.getByRole("button", {
+      name: /Additional shared risk \(1\)/i,
+    });
+    expect(toggleButton.getAttribute("aria-expanded")).toBe("false");
+    const collapsiblePanel = toggleButton.parentElement?.querySelector(".divide-y");
+    expect(collapsiblePanel?.className).toContain("hidden");
+
+    fireEvent.click(toggleButton);
+    expect(toggleButton.getAttribute("aria-expanded")).toBe("true");
+    expect(collapsiblePanel?.className).toContain("block");
+    expect(collapsiblePanel?.className).not.toContain("hidden");
+
+    fireEvent.click(toggleButton);
+    expect(toggleButton.getAttribute("aria-expanded")).toBe("false");
+    expect(collapsiblePanel?.className).toContain("hidden");
+  });
 });

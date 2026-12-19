@@ -609,6 +609,37 @@ async function run() {
     console.log("SKIP  Upstream Prescri schema (no-store) - PRESCRI_API_KEY not set");
   }
 
+  await runStep("GET / SSR health", async () => {
+    const url = `${BASE_URL}/`;
+    const response = await fetch(url, {
+      cache: "no-store",
+      headers: { Accept: "text/html" },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    const html = await response.text();
+    const contentType = response.headers.get("content-type") ?? "";
+
+    assert(
+      response.ok && response.status === 200,
+      `GET /: expected HTTP 200 from ${url}, got ${response.status}`
+    );
+    assert(
+      contentType.toLowerCase().includes("text/html"),
+      `GET /: expected text/html content-type, got "${contentType}"`
+    );
+    assert(
+      html.includes("RxCross") && html.includes("<main"),
+      "GET /: expected rendered RxCross HTML document with <main> landmark"
+    );
+    assert(
+      !html.includes("NEXT_HTTP_ERROR_FALLBACK") &&
+        !html.includes("__next_error__"),
+      "GET /: detected Next.js error boundary markup in SSR response"
+    );
+
+    return `bytes=${html.length}`;
+  });
+
   await runStep("US /api/drugs", async () => {
     const warfarinSuggestions = await checkDrugsEndpoint("warfarin", "us");
     const aspirinSuggestions = await checkDrugsEndpoint("aspirin", "us");

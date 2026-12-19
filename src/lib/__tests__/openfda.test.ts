@@ -66,7 +66,7 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     expect(record.sections.drug_interactions).toEqual(["Avoid concomitant NSAIDs."]);
     expect(record.sections.warnings).toEqual(["Bleeding risk.", "Monitor INR closely."]);
     expect(record.sections.contraindications).toEqual(["Active bleeding."]);
-    expect(record.sections.adverse_reactions).toEqual(["Hemorrhage"]);
+    expect(record.sections.adverse_reactions).toBeUndefined();
   });
 
   it("falls back to salt-stripped generic name when exact salt queries return 404", async () => {
@@ -1467,5 +1467,148 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     const rateLimitRescued = await fetchOpenFdaLabel(acetaDrug);
     expect(rateLimitRescued.found).toBe(true);
     expect(rateLimitRescued.setId).toBe("aceta-fallback-warnings");
+  });
+
+  it("rejects different inorganic/mineral salts (Sodium Bicarbonate vs Sodium Phosphate/Chloride, Magnesium Hydroxide vs Sulfate, Calcium Carbonate vs Acetate)", async () => {
+    // 1. Sodium Bicarbonate must reject SODIUM PHOSPHATE (Boxed Warning!) and SODIUM CHLORIDE, falling through to exact OTC SODIUM BICARBONATE
+    const sodiumBicarb: SelectedDrug = {
+      rxcui: "36676",
+      name: "Sodium Bicarbonate",
+      normalizedName: "sodium bicarbonate",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL) => {
+        const search = new URL(String(input)).searchParams.get("search") ?? "";
+        if (search.includes("_exists_:drug_interactions")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                results: [
+                  {
+                    set_id: "sodium-phosphate-boxed",
+                    openfda: { generic_name: ["SODIUM PHOSPHATE"] },
+                    boxed_warning: ["WARNING: ACUTE PHOSPHATE NEPHROPATHY"],
+                    drug_interactions: ["Use with caution with ACE inhibitors."],
+                  },
+                  {
+                    set_id: "sodium-chloride-iv",
+                    openfda: { generic_name: ["SODIUM CHLORIDE"] },
+                    drug_interactions: ["Monitor serum electrolytes."],
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        if (search === 'openfda.generic_name.exact:"SODIUM BICARBONATE"') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                results: [
+                  {
+                    set_id: "sodium-bicarbonate-otc",
+                    openfda: { generic_name: ["SODIUM BICARBONATE"] },
+                    warnings: ["Ask a doctor if you have a sodium-restricted diet."],
+                    ask_doctor_or_pharmacist: [
+                      "Ask a doctor or pharmacist before use if you are taking a prescription drug.",
+                    ],
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      })
+    );
+    const bicarbRecord = await fetchOpenFdaLabel(sodiumBicarb);
+    expect(bicarbRecord.found).toBe(true);
+    expect(bicarbRecord.setId).toBe("sodium-bicarbonate-otc");
+    expect(bicarbRecord.hasBoxedWarning).toBe(false);
+
+    // 2. Magnesium Hydroxide must never accept MAGNESIUM SULFATE
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: "magnesium-sulfate-iv",
+                  openfda: { generic_name: ["MAGNESIUM SULFATE"] },
+                  drug_interactions: ["Neuromuscular blocking agents."],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        )
+      )
+    );
+    const magHydRecord = await fetchOpenFdaLabel({
+      rxcui: "6582",
+      name: "Magnesium Hydroxide",
+      normalizedName: "magnesium hydroxide",
+    });
+    expect(magHydRecord.found).toBe(false);
+    expect(magHydRecord.errorCode).toBe("NOT_FOUND");
+
+    // 3. Calcium Carbonate must never accept CALCIUM ACETATE
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: "calcium-acetate-rx",
+                  openfda: { generic_name: ["CALCIUM ACETATE"] },
+                  drug_interactions: ["May decrease bioavailability of tetracyclines."],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        )
+      )
+    );
+    const calcCarbRecord = await fetchOpenFdaLabel({
+      rxcui: "1897",
+      name: "Calcium Carbonate",
+      normalizedName: "calcium carbonate",
+    });
+    expect(calcCarbRecord.found).toBe(false);
+    expect(calcCarbRecord.errorCode).toBe("NOT_FOUND");
+
+    // 4. Lithium Carbonate still strips to "lithium" and accepts LITHIUM labels
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "lithium-rx",
+                openfda: { generic_name: ["LITHIUM"] },
+                drug_interactions: ["NSAIDs increase lithium concentrations."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+    );
+    const lithiumRecord = await fetchOpenFdaLabel({
+      rxcui: "42351",
+      name: "Lithium Carbonate",
+      normalizedName: "lithium carbonate",
+    });
+    expect(lithiumRecord.found).toBe(true);
+    expect(lithiumRecord.setId).toBe("lithium-rx");
   });
 });

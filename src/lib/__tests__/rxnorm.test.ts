@@ -357,4 +357,43 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
       /RxNorm API returned status 503/
     );
   });
+
+  it("guards inorganic/mineral salts from collapsing to bare counterions while stripping organic salts and lithium carbonate", () => {
+    // Inorganic mineral salts must stay intact
+    expect(stripSaltSuffix("calcium carbonate")).toBe("calcium carbonate");
+    expect(stripSaltSuffix("sodium bicarbonate")).toBe("sodium bicarbonate");
+    expect(stripSaltSuffix("magnesium hydroxide")).toBe("magnesium hydroxide");
+    expect(stripSaltSuffix("potassium citrate")).toBe("potassium citrate");
+    expect(stripSaltSuffix("ferrous sulfate")).toBe("ferrous sulfate");
+    expect(stripSaltSuffix("aluminum hydroxide")).toBe("aluminum hydroxide");
+    expect(stripSaltSuffix("zinc oxide")).toBe("zinc oxide");
+    expect(stripSaltSuffix("calcium carbonate monohydrate")).toBe(
+      "calcium carbonate"
+    );
+
+    // Lithium carbonate and organic counterion salts must still strip cleanly
+    expect(stripSaltSuffix("lithium carbonate")).toBe("lithium");
+    expect(stripSaltSuffix("warfarin sodium")).toBe("warfarin");
+    expect(stripSaltSuffix("atorvastatin calcium")).toBe("atorvastatin");
+    expect(stripSaltSuffix("losartan potassium")).toBe("losartan");
+    expect(stripSaltSuffix("esomeprazole magnesium")).toBe("esomeprazole");
+  });
+
+  it("uses cache: no-store on raw upstream autocomplete fetches so empty results are not pinned for 7 days", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.includes("clinicaltables.nlm.nih.gov")) {
+        return Promise.resolve(jsonResponse([0, [], null, []]));
+      }
+      return Promise.resolve(jsonResponse({ approximateGroup: {} }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const meta = await searchRxNormDrugsWithMeta("zzzzunknown");
+    expect(meta.suggestions).toEqual([]);
+    expect(fetchMock).toHaveBeenCalled();
+    for (const [, init] of fetchMock.mock.calls) {
+      expect((init as RequestInit | undefined)?.cache).toBe("no-store");
+    }
+  });
 });

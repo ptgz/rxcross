@@ -69,9 +69,9 @@ export function DrugSearchInput({
   const isMultiMode = multiTerms.length >= 2;
   const hasListboxOptions = isMultiMode || (!errorMessage && suggestions.length > 0);
 
-  // Close dropdown on outside click
+  // Close dropdown on outside pointer/mouse/focus interaction (handles desktop & iOS Safari)
   useEffect(() => {
-    function handleOutsideClick(event: MouseEvent) {
+    function handleOutsideInteraction(event: Event) {
       if (
         containerRef.current &&
         !containerRef.current.contains(event.target as Node)
@@ -80,9 +80,13 @@ export function DrugSearchInput({
         setActiveIndex(-1);
       }
     }
-    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("pointerdown", handleOutsideInteraction);
+    document.addEventListener("mousedown", handleOutsideInteraction);
+    document.addEventListener("focusin", handleOutsideInteraction);
     return () => {
-      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("pointerdown", handleOutsideInteraction);
+      document.removeEventListener("mousedown", handleOutsideInteraction);
+      document.removeEventListener("focusin", handleOutsideInteraction);
       multiAbortRef.current?.abort();
     };
   }, []);
@@ -350,6 +354,12 @@ export function DrugSearchInput({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Tab") {
+      setIsOpen(false);
+      setActiveIndex(-1);
+      return;
+    }
+
     if (isMultiMode) {
       if (event.key === "Enter") {
         event.preventDefault();
@@ -486,6 +496,13 @@ export function DrugSearchInput({
           onFocus={() => {
             if (isMultiMode || suggestions.length > 0 || errorMessage) {
               setIsOpen(true);
+            }
+          }}
+          onBlur={(event) => {
+            const nextFocused = event.relatedTarget as Node | null;
+            if (!nextFocused || !containerRef.current?.contains(nextFocused)) {
+              setIsOpen(false);
+              setActiveIndex(-1);
             }
           }}
           onKeyDown={handleKeyDown}

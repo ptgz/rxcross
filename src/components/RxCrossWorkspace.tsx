@@ -129,7 +129,11 @@ export function RxCrossWorkspace({
           return;
         }
 
-        setRegionSwitchError(null);
+        const partialError =
+          firstApiError || hadNetworkError
+            ? (firstApiError ?? translations[nextRegion].checker.networkError)
+            : null;
+        setRegionSwitchError(partialError);
         setPendingHandoff({
           targetRegion: nextRegion,
           drugs,

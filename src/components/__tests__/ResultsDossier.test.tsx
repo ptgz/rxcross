@@ -301,11 +301,15 @@ describe("ResultsDossier", () => {
     const showButtons = screen.getAllByRole("button", {
       name: /Show full section/i,
     });
+    const matchContainer = showButtons[0].closest(".print-card");
+    expect(matchContainer).toBeTruthy();
     fireEvent.click(showButtons[0]);
 
     expect(
       screen.getByText(/Expanded deduplicated section text referencing/i)
     ).toBeTruthy();
+    expect(matchContainer?.className).not.toContain("print-card");
+    expect(matchContainer?.className).toContain("print-allow-break");
   });
 
   it("renders side-by-side shared_risk evidence and never falls through to cross_sensitivity when evidence is missing", () => {

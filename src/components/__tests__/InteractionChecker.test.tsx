@@ -291,4 +291,69 @@ describe("InteractionChecker", () => {
     ).toBe(false);
     expect(screen.queryByText("Cross-reference dossier")).toBeNull();
   });
+
+  it("updates and clears ?drugs= in the URL when chips are removed individually", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/?region=us&drugs=warfarin,ibuprofen"
+    );
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("q=warfarin&")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            suggestions: [
+              {
+                rxcui: "11289",
+                name: "Warfarin",
+                normalizedName: "warfarin",
+                displayLabel: "Warfarin",
+              },
+            ],
+          }),
+        } as Response);
+      }
+      if (url.includes("q=ibuprofen&")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            suggestions: [
+              {
+                rxcui: "5640",
+                name: "Ibuprofen",
+                normalizedName: "ibuprofen",
+                displayLabel: "Ibuprofen",
+              },
+            ],
+          }),
+        } as Response);
+      }
+      if (url === "/api/check") {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => makeReportFixture(),
+        } as Response);
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    await act(async () => {
+      render(<InteractionChecker region="us" />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Remove first chip -> URL keeps only remaining drug
+    fireEvent.click(screen.getByRole("button", { name: "Remove Warfarin" }));
+    expect(window.location.search).toBe("?region=us&drugs=ibuprofen");
+
+    // Remove final chip -> ?drugs= is cleared completely from URL
+    fireEvent.click(screen.getByRole("button", { name: "Remove Ibuprofen" }));
+    expect(window.location.search).toBe("?region=us");
+  });
 });

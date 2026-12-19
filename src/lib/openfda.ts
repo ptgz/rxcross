@@ -186,30 +186,42 @@ function normalizeForLabelMatch(value: string): string {
 }
 
 function isComboGenericName(genericName: string): boolean {
-  return /[,/;+]|\s+and\s+/i.test(genericName);
+  return /[,/;+]|\s+(?:and|with)\s+/i.test(genericName);
 }
 
 function splitIngredients(raw: string): string[] {
   return Array.from(
     new Set(
       raw
-        .split(/\s*(?:[,/;+]|\s+and\s+)\s*/i)
+        .split(/\s*(?:[,/;+]|\s+(?:and|with)\s+)\s*/i)
         .map((part) => sanitizeFdaQueryValue(stripSaltSuffix(part)))
         .filter((part) => part.length >= 2)
     )
   );
 }
 
-function scoreLabelSpecificity(
-  result: OpenFdaLabelResult,
-  context?: LabelMatchContext
-): {
+interface LabelSpecificityScore {
   exactSingleGenericMatch: number;
   singleIngredient: number;
   rxcuiMatch: number;
-} {
+  exactBrandMatch: number;
+  isComboLabel: boolean;
+  genericCount: number;
+}
+
+function scoreLabelSpecificity(
+  result: OpenFdaLabelResult,
+  context?: LabelMatchContext
+): LabelSpecificityScore {
   if (!context) {
-    return { exactSingleGenericMatch: 0, singleIngredient: 0, rxcuiMatch: 0 };
+    return {
+      exactSingleGenericMatch: 0,
+      singleIngredient: 0,
+      rxcuiMatch: 0,
+      exactBrandMatch: 0,
+      isComboLabel: false,
+      genericCount: 0,
+    };
   }
 
   const rxcuis = result.openfda?.rxcui ?? [];
@@ -219,21 +231,33 @@ function scoreLabelSpecificity(
   const generics = (result.openfda?.generic_name ?? [])
     .map(normalizeForLabelMatch)
     .filter(Boolean);
+  const brands = (result.openfda?.brand_name ?? [])
+    .map(normalizeForLabelMatch)
+    .filter(Boolean);
 
   const singleGenerics = generics.filter((g) => !isComboGenericName(g));
+  const distinctSingleBases = new Set(
+    singleGenerics.map((g) => stripSaltSuffix(g)).filter(Boolean)
+  );
+  const isComboLabel =
+    generics.length > 0 &&
+    (generics.every((g) => isComboGenericName(g)) ||
+      distinctSingleBases.size > 1);
   const targetIsMulti = context.targetNames.some((n) => isComboGenericName(n));
 
   let exactSingleGenericMatch = 0;
   if (!targetIsMulti) {
-    for (const g of singleGenerics) {
-      const strippedG = stripSaltSuffix(g);
-      if (
-        context.targetNames.some(
-          (t) => g === t || strippedG === t || g === stripSaltSuffix(t)
-        )
-      ) {
-        exactSingleGenericMatch = 1;
-        break;
+    if (!isComboLabel) {
+      for (const g of singleGenerics) {
+        const strippedG = stripSaltSuffix(g);
+        if (
+          context.targetNames.some(
+            (t) => g === t || strippedG === t || g === stripSaltSuffix(t)
+          )
+        ) {
+          exactSingleGenericMatch = 1;
+          break;
+        }
       }
     }
   } else {
@@ -259,17 +283,39 @@ function scoreLabelSpecificity(
   }
 
   const singleIngredient =
-    !targetIsMulti && singleGenerics.length > 0 && generics.length === singleGenerics.length
+    !targetIsMulti &&
+    !isComboLabel &&
+    singleGenerics.length > 0 &&
+    generics.length === singleGenerics.length
       ? 1
       : 0;
 
-  return { exactSingleGenericMatch, singleIngredient, rxcuiMatch };
+  const exactBrandMatch =
+    !targetIsMulti &&
+    !isComboLabel &&
+    brands.some((b) => context.targetNames.includes(b))
+      ? 1
+      : 0;
+
+  return {
+    exactSingleGenericMatch,
+    singleIngredient,
+    rxcuiMatch,
+    exactBrandMatch,
+    isComboLabel,
+    genericCount: generics.length,
+  };
 }
 
-interface LabelSpecificityScore {
-  exactSingleGenericMatch: number;
-  singleIngredient: number;
-  rxcuiMatch: number;
+function isAcceptableSingleIngredientCandidate(
+  spec: LabelSpecificityScore
+): boolean {
+  if (spec.isComboLabel) return false;
+  if (spec.exactSingleGenericMatch === 1) return true;
+  if (spec.exactBrandMatch === 1) return true;
+  // Allow verified non-combo RxCUI match only when generic_name does not name a different drug
+  if (spec.rxcuiMatch === 1 && spec.genericCount === 0) return true;
+  return false;
 }
 
 function compareOpenFdaCandidates(
@@ -311,11 +357,18 @@ function selectBestOpenFdaResult(
 ): OpenFdaLabelResult | null {
   if (!Array.isArray(results) || results.length === 0) return null;
 
+  const targetIsMulti = Boolean(
+    context?.targetNames.some((n) => isComboGenericName(n))
+  );
+
   let best: OpenFdaLabelResult | null = null;
   let bestSpec: LabelSpecificityScore = {
     exactSingleGenericMatch: -1,
     singleIngredient: -1,
     rxcuiMatch: -1,
+    exactBrandMatch: -1,
+    isComboLabel: false,
+    genericCount: 0,
   };
   let bestScore: ClinicalSectionScore = {
     searchableCount: -1,
@@ -331,6 +384,9 @@ function selectBestOpenFdaResult(
     if (score.searchableCount === 0) continue;
 
     const spec = scoreLabelSpecificity(candidate, context);
+    if (context && !targetIsMulti && !isAcceptableSingleIngredientCandidate(spec)) {
+      continue;
+    }
 
     if (
       !best ||
@@ -450,23 +506,27 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       addAttempt(andQuery);
     }
   } else {
-    // Prioritize exact single-ingredient Rx labels with drug_interactions before OTC/unconstrained fallbacks
+    // Prioritize single-ingredient Rx labels with drug_interactions before OTC/unconstrained fallbacks
     addAttempt(
       `openfda.generic_name.exact:"${primaryName.toUpperCase()}" AND _exists_:drug_interactions`
     );
-    addAttempt(`openfda.generic_name.exact:"${primaryName.toUpperCase()}"`);
-    if (matchContext.targetRxcui) {
-      addAttempt(`openfda.rxcui:"${matchContext.targetRxcui}"`);
-    }
     addAttempt(
       `openfda.generic_name:"${primaryName}" AND _exists_:drug_interactions`
     );
-    addAttempt(`openfda.generic_name:"${primaryName}"`);
-
     if (baseIngredient && baseIngredient !== primaryName.toLowerCase()) {
       addAttempt(
         `openfda.generic_name:"${baseIngredient}" AND _exists_:drug_interactions`
       );
+    }
+
+    // Fall back to unconstrained queries for OTC / non-drug_interactions labels
+    addAttempt(`openfda.generic_name.exact:"${primaryName.toUpperCase()}"`);
+    if (matchContext.targetRxcui) {
+      addAttempt(`openfda.rxcui:"${matchContext.targetRxcui}"`);
+    }
+    addAttempt(`openfda.generic_name:"${primaryName}"`);
+
+    if (baseIngredient && baseIngredient !== primaryName.toLowerCase()) {
       addAttempt(`openfda.generic_name:"${baseIngredient}"`);
     }
   }
@@ -476,7 +536,7 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
 
   const deadline = Date.now() + TOTAL_FETCH_BUDGET_MS;
   let matchedResult: OpenFdaLabelResult | null = null;
-  let minInteractionlessFallback: OpenFdaLabelResult | null = null;
+  let interactionlessFallback: OpenFdaLabelResult | null = null;
   let hadUpstreamError = false;
   let budgetExhausted = false;
 
@@ -511,18 +571,15 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       if (result) {
         const resultScore = scoreClinicalSections(result);
         if (resultScore.searchableCount > 0) {
-          if (!targetIsMulti) {
-            const generics = (result.openfda?.generic_name ?? [])
-              .map(normalizeForLabelMatch)
-              .filter(Boolean);
-            const isComboOnly =
-              generics.length > 0 && generics.every((g) => isComboGenericName(g));
-            if (isComboOnly) {
-              continue;
-            }
-          } else if (!resultScore.hasInteractions) {
-            if (!minInteractionlessFallback) {
-              minInteractionlessFallback = result;
+          const isInteractionRequiredQuery = expression.includes(
+            "_exists_:drug_interactions"
+          );
+          if (
+            !resultScore.hasInteractions &&
+            (targetIsMulti || !isInteractionRequiredQuery)
+          ) {
+            if (!interactionlessFallback) {
+              interactionlessFallback = result;
             }
             continue;
           }
@@ -539,8 +596,8 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
     );
   }
 
-  if (!matchedResult && targetIsMulti && minInteractionlessFallback) {
-    matchedResult = minInteractionlessFallback;
+  if (!matchedResult && interactionlessFallback) {
+    matchedResult = interactionlessFallback;
   }
 
   if (!matchedResult) {

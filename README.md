@@ -30,7 +30,7 @@ Skip the empty search box and open a pre-populated cross-reference dossier direc
 - **UX Highlights:** Bilingual UI (`EN` / `PT-BR`), geo/`Accept-Language` auto-region detection (`x-vercel-ip-country` & browser language fallback), multi-drug `+,` quick entry (paste or type comma/plus-separated drugs to resolve in batch), shareable URLs (`?region=...&drugs=...`), one-click US ↔ BR region fallback, match-tier filter pills, therapeutic duplication alerts, print/PDF clinical dossier export, and generated Open Graph preview (`opengraph-image.tsx`)
 - **Data Sources:**
   - **US (`US (FDA)`):**
-    - **RxNorm REST API (NLM/NIH)** — active ingredient autocomplete, normalization, and `RxCUI` lookup
+    - **NLM Clinical Tables Drug Ingredients API + RxNorm REST API (NLM/NIH)** — single-request active ingredient prefix autocomplete (`clinicaltables.nlm.nih.gov/api/drug_ingredients/v3/search`) with RxNorm `IN`/`MIN` normalization and `RxCUI` fallback
     - **openFDA Drug Label API** — structured official FDA prescribing information (`drug_interactions`, `warnings` / `warnings_and_cautions`, `contraindications`, `boxed_warning`, and `adverse_reactions`)
   - **BR (`BR (ANVISA)`):**
     - **ANVISA via Prescri API (`remedios.prescri.com.br/api/public/v1`)** — Brazilian medication/active-ingredient search (`/busca`) and structured *bula* sections (`/bulas/{slug}`)
@@ -41,7 +41,7 @@ Skip the empty search box and open a pre-populated cross-reference dossier direc
 
 The National Library of Medicine **discontinued the RxNav Drug Interaction API in January 2024**. Rather than relying on deprecated endpoints, proprietary commercial databases, or maintaining a custom database, **RxCross** combines two active, authoritative public APIs:
 
-1. **RxNorm API (`/REST/drugs.json`, `/REST/approximateTerm.json`, and `/REST/rxcui/{id}/properties.json`)** — used strictly for drug name normalization and `RxCUI` resolution. Suggestions are filtered to pure active ingredients (`IN`) and multi-ingredient combinations (`MIN`), discarding dosage-form and packaged product types (`DFG`, `SCD`, `SBD`, `SCDG`, `SCDF`, `GPCK`, `BPCK`) for clean autocomplete and accurate openFDA matching.
+1. **NLM Clinical Tables Drug Ingredients API (`/api/drug_ingredients/v3/search`) + RxNorm API (`/REST/approximateTerm.json` and `/REST/rxcui/{id}/properties.json`)** — Clinical Tables powers fast single-request prefix autocomplete for RxNorm active ingredients (`IN`), with an RxNorm `/approximateTerm.json` + `/properties.json` fallback when primary hits are sparse (typos and multi-ingredient `MIN` combinations). Results are strictly filtered to `IN` and `MIN`, discarding dosage-form and packaged product types (`DFG`, `SCD`, `SBD`, `SCDG`, `SCDF`, `GPCK`, `BPCK`) for clean autocomplete and accurate openFDA matching.
 2. **openFDA Drug Label API (`/drug/label.json`)** — queried in parallel (`Promise.all`) for every selected medication. In addition to the structured labeling sections (`drug_interactions`, `contraindications`, `warnings`, `boxed_warning`, `adverse_reactions`), the backend extracts each drug's **Established Pharmacologic Class** (`openfda.pharm_class_epc`) to power multi-tier interaction detection.
 
 All external requests use Next.js native server caching (`next: { revalidate: 604800 }`, 7 days) to minimize latency and respect public API rate limits without requiring a database.
@@ -71,7 +71,7 @@ When a selected medication has no official label in the active region (for examp
 ## Architecture
 
 ### Route Handlers
-- `GET /api/drugs?q=...&region=us|br` — Proxies RxNorm (`region=us`, default) filtering strictly to `IN` and `MIN` concepts, or Prescri's ANVISA `/busca` endpoint (`region=br`, minimum 3 characters, 400ms client debounce).
+- `GET /api/drugs?q=...&region=us|br` — Proxies NLM Clinical Tables prefix autocomplete with RxNorm `IN`/`MIN` fallback (`region=us`, default), or Prescri's ANVISA `/busca` endpoint (`region=br`, minimum 3 characters, 400ms client debounce).
 - `POST /api/check` — Accepts `{ region?: "us" | "br", drugs }` (2–8 drugs), fetches FDA labels from openFDA or ANVISA *bulas* from Prescri in parallel, performs bidirectional multi-tier pairwise cross-checking, extracts sentence-aware deduplicated excerpts, flags `boxed_warning` notices, and returns structured per-drug `NOT_FOUND` states inside the HTTP `200` report when labels are missing, while returning `503` for missing `PRESCRI_API_KEY` and `429` for rate limits.
 
 ### Project Structure
@@ -100,7 +100,8 @@ src/
 │   ├── __tests__/
 │   │   ├── DrugSearchInput.test.tsx     # Component tests for autocomplete abort/cache & multi-drug errors
 │   │   ├── InteractionChecker.test.tsx  # Component tests for check abort, 429 contract & URL hydration
-│   │   └── ResultsDossier.test.tsx      # Component tests for match-tier filter pills
+│   │   ├── ResultsDossier.test.tsx      # Component tests for match-tier filter pills
+│   │   └── RxCrossWorkspace.test.tsx    # Component tests for region switching & handoff flows
 │   ├── DisclaimerBar.tsx          # Dynamic US/BR educational disclaimer footer
 │   ├── DrugSearchInput.tsx        # Keyboard-accessible RxNorm / ANVISA autocomplete
 │   ├── HighlightedExcerpt.tsx     # Accent-insensitive term highlighting inside label excerpts
@@ -128,7 +129,7 @@ src/
     ├── prescri.ts                 # Prescri ANVISA API client (/busca & /bulas/{slug}, 7-day cache)
     ├── rate-limit.ts              # Zero-dependency in-memory per-IP rate limiter for API routes
     ├── region.ts                  # Geo (x-vercel-ip-country) & Accept-Language region resolution
-    ├── rxnorm.ts                  # RxNorm client and IN/MIN filtering (7-day cache)
+    ├── rxnorm.ts                  # NLM Clinical Tables + RxNorm IN/MIN client (7-day cache)
     ├── share-url.ts               # Shareable ?region=...&drugs=... URL parsing & serialization
     ├── shared-risks.ts            # Shared additive risk & pathway profiles (EN / PT-BR)
     ├── social-image.tsx           # Shared ImageResponse layout for OG / Twitter previews

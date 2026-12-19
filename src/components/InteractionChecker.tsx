@@ -215,9 +215,11 @@ export function InteractionChecker({
     checkAbortRef.current = null;
     setIsChecking(false);
     onCancelRegionSwitch?.();
-    setSelectedDrugs((prev) =>
-      prev.filter((d) => d.normalizedName !== normalizedName)
+    const nextDrugs = selectedDrugs.filter(
+      (d) => d.normalizedName !== normalizedName
     );
+    setSelectedDrugs(nextDrugs);
+    replaceShareUrl(region, nextDrugs);
     setReport(null);
     setErrorMessage(null);
     onClearExternalError?.();
@@ -239,7 +241,11 @@ export function InteractionChecker({
   }
 
   const runCheck = useCallback(
-    async (drugsToCheck: SelectedDrug[], externalSignal?: AbortSignal) => {
+    async (
+      drugsToCheck: SelectedDrug[],
+      externalSignal?: AbortSignal,
+      options?: { preserveExternalError?: boolean }
+    ) => {
       if (drugsToCheck.length < 2) {
         setErrorMessage(t.minDrugsError);
         return;
@@ -267,7 +273,9 @@ export function InteractionChecker({
       replaceShareUrl(region, drugsToCheck);
       setIsChecking(true);
       setErrorMessage(null);
-      onClearExternalError?.();
+      if (!options?.preserveExternalError) {
+        onClearExternalError?.();
+      }
 
       try {
         const response = await fetch("/api/check", {
@@ -323,7 +331,9 @@ export function InteractionChecker({
       async function runHandoff() {
         await Promise.resolve();
         if (controller.signal.aborted) return;
-        await runCheck(handoffDrugs, controller.signal);
+        await runCheck(handoffDrugs, controller.signal, {
+          preserveExternalError: true,
+        });
       }
 
       void runHandoff();
@@ -496,7 +506,7 @@ export function InteractionChecker({
         </div>
 
         {/* Selected Drugs Strip */}
-        <div className="mt-5 print:mt-0">
+        <div className="mt-5 print:hidden">
           <div className="flex items-center justify-between text-xs text-muted">
             <span>
               {t.selectedMedications}{" "}

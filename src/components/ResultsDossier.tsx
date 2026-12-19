@@ -397,11 +397,14 @@ export function ResultsDossier({
           item: match.sharedRiskEvidence.drugB,
         },
       ];
+      const anySideExpanded = evidenceList.some(({ side }) =>
+        Boolean(expandedSections[`${matchKey}-${side}`])
+      );
 
       return (
         <div
           key={matchKey}
-          className={`print-card ${idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}`}
+          className={`${anySideExpanded ? "print-allow-break" : "print-card"} ${idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}`}
         >
           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
             <span className="print-color-exact rounded-xs border border-orange-300/90 bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium text-orange-900">
@@ -427,7 +430,7 @@ export function ResultsDossier({
               return (
                 <div
                   key={sideKey}
-                  className="print-card rounded-sm border border-orange-200/90 bg-paper/50 p-3.5 print:bg-white"
+                  className={`${sideExpanded ? "print-allow-break" : "print-card"} rounded-sm border border-orange-200/90 bg-paper/50 p-3.5 print:bg-white`}
                 >
                   <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="font-semibold text-accent">
@@ -530,7 +533,7 @@ export function ResultsDossier({
     return (
       <div
         key={matchKey}
-        className={`print-card ${idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}`}
+        className={`${isExpanded ? "print-allow-break" : "print-card"} ${idx === 0 ? "pb-4 last:pb-0" : "py-4 last:pb-0"}`}
       >
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">

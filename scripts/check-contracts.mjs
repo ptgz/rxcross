@@ -357,7 +357,7 @@ async function run() {
     const apiKey = process.env.OPENFDA_API_KEY?.trim();
     const keyQuery = apiKey ? `&api_key=${encodeURIComponent(apiKey)}` : "";
     const { status, ok, data, url } = await fetchJson(
-      `https://api.fda.gov/drug/label.json?search=${encodeURIComponent('openfda.generic_name:"warfarin"')}&limit=1${keyQuery}`
+      `https://api.fda.gov/drug/label.json?search=${encodeURIComponent('openfda.generic_name.exact:"WARFARIN" AND _exists_:drug_interactions')}&limit=1${keyQuery}`
     );
     assert(
       ok && status === 200,
@@ -367,8 +367,9 @@ async function run() {
     assert(
       first &&
         Array.isArray(first.openfda?.generic_name) &&
-        Array.isArray(first.drug_interactions),
-      "openFDA upstream: missing expected results[0].openfda.generic_name or drug_interactions"
+        Array.isArray(first.drug_interactions) &&
+        first.drug_interactions.length > 0,
+      "openFDA upstream: missing expected results[0].openfda.generic_name or non-empty drug_interactions"
     );
     return `set_id=${first.set_id ?? "unknown"}`;
   });

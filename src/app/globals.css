@@ -86,6 +86,11 @@
     page-break-inside: avoid;
   }
 
+  .print-allow-break {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
   .print-keep-with-next {
     break-after: avoid;
     page-break-after: avoid;

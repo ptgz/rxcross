@@ -1,3 +1,4 @@
+import { PT_SALT_PREFIXES } from "./interactions";
 import {
   extractPharmClasses,
   foldDiacritics,
@@ -218,9 +219,122 @@ const PT_MATCH_STOPWORDS = new Set([
   "e",
   "and",
   "com",
+  "cloridrato",
+  "oxalato",
+  "maleato",
+  "sulfato",
+  "bissulfato",
+  "mesilato",
+  "besilato",
+  "tartarato",
+  "hemitartarato",
+  "succinato",
+  "fosfato",
+  "acetato",
+  "fumarato",
+  "hemifumarato",
+  "bromidrato",
+  "citrato",
+  "nitrato",
+  "gluconato",
+  "lactato",
+  "carbonato",
+  "dicloridrato",
+  "sodica",
+  "sodico",
+  "potassica",
+  "potassico",
+  "calcica",
+  "calcico",
+  "magnesica",
+  "magnesico",
+  "monoidratada",
+  "monoidratado",
+  "diidratada",
+  "diidratado",
+  "triidratada",
+  "triidratado",
+  "anidra",
+  "anidro",
+  "dissodica",
+  "dissodico",
+  "hemidratada",
+  "hemidratado",
+  "meglumina",
+  "trometamol",
 ]);
 
+const PT_SALT_SUFFIX_WORDS = new Set([
+  "sodica",
+  "sodico",
+  "potassica",
+  "potassico",
+  "calcica",
+  "calcico",
+  "magnesica",
+  "magnesico",
+  "monoidratada",
+  "monoidratado",
+  "di-hidratada",
+  "di-hidratado",
+  "diidratada",
+  "diidratado",
+  "tri-hidratada",
+  "tri-hidratado",
+  "triidratada",
+  "triidratado",
+  "anidra",
+  "anidro",
+  "dissodica",
+  "dissodico",
+  "hemidratada",
+  "hemidratado",
+  "meglumina",
+  "trometamol",
+]);
+
+const PT_PREPOSITIONAL_SALT_SUFFIX_RE =
+  /\s+de\s+(?:sodio|potassio|calcio|magnesio)$/;
+
+function stripPortugueseSaltForMatch(value: string): string {
+  const parts = value
+    .split(/\s*(?:\+|\/|,|;|\|)\s*/)
+    .map((part) => {
+      let folded = foldDiacritics(part)
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      for (const prefix of PT_SALT_PREFIXES) {
+        if (folded.startsWith(prefix)) {
+          folded = folded.slice(prefix.length).trim();
+          break;
+        }
+      }
+      const words = folded.split(/\s+/).filter(Boolean);
+      while (words.length > 1 && PT_SALT_SUFFIX_WORDS.has(words[words.length - 1])) {
+        words.pop();
+      }
+      let stripped = words.join(" ");
+      if (PT_PREPOSITIONAL_SALT_SUFFIX_RE.test(stripped)) {
+        const candidate = stripped
+          .replace(PT_PREPOSITIONAL_SALT_SUFFIX_RE, "")
+          .trim();
+        if (candidate) stripped = candidate;
+      }
+      return stripped;
+    })
+    .filter(Boolean);
+
+  return parts.join(" + ");
+}
+
 function tokenizeForPrescriMatch(value: string): string[] {
+  const stripped = stripPortugueseSaltForMatch(value);
+  const tokens = stripped
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 3 && !PT_MATCH_STOPWORDS.has(token));
+  if (tokens.length > 0) return tokens;
+
   return foldDiacritics(value)
     .toLowerCase()
     .split(/[^a-z0-9]+/)
@@ -239,11 +353,12 @@ function pickMatchingPrescriCandidate(
   const targetNormFolded = foldDiacritics(drug.normalizedName || targetRaw)
     .toLowerCase()
     .trim();
+  const targetStripped = stripPortugueseSaltForMatch(targetRaw);
   const targetKey = buildIngredientDedupeKey(targetRaw);
   const targetIsMulti = targetKey.includes(" + ");
   const targetTokens = tokenizeForPrescriMatch(targetRaw);
 
-  // 1. Exact slug, ingredient-set dedupeKey, normalized name, or commercial subtitle match
+  // 1. Exact slug, ingredient-set dedupeKey, normalized/salt-stripped name, or commercial subtitle match
   const exact = candidates.find((candidate) => {
     const candSlug = candidate.slug?.trim().toLowerCase() || "";
     if (targetSlug && candSlug && candSlug === targetSlug) return true;
@@ -251,6 +366,10 @@ function pickMatchingPrescriCandidate(
     if (targetKey && candKey === targetKey) return true;
     const candFolded = foldDiacritics(candidate.normalizedName).toLowerCase().trim();
     if (candFolded === targetFolded || candFolded === targetNormFolded) return true;
+    if (candKey.includes(" + ") === targetIsMulti && targetStripped.length >= 3) {
+      const candStripped = stripPortugueseSaltForMatch(candidate.normalizedName);
+      if (candStripped === targetStripped) return true;
+    }
     if (candidate.subtitle) {
       const subFolded = foldDiacritics(candidate.subtitle).toLowerCase().trim();
       if (subFolded === targetFolded || subFolded === targetNormFolded) return true;
@@ -264,9 +383,12 @@ function pickMatchingPrescriCandidate(
     const candKey = buildIngredientDedupeKey(candidate.normalizedName);
     if (candKey.includes(" + ") !== targetIsMulti) return false;
     const candFolded = foldDiacritics(candidate.normalizedName).toLowerCase().trim();
+    const candStripped = stripPortugueseSaltForMatch(candidate.normalizedName);
     return (
       (targetFolded.length >= 4 && candFolded.startsWith(targetFolded)) ||
-      (candFolded.length >= 4 && targetFolded.startsWith(candFolded))
+      (candFolded.length >= 4 && targetFolded.startsWith(candFolded)) ||
+      (targetStripped.length >= 4 && candStripped.startsWith(targetStripped)) ||
+      (candStripped.length >= 4 && targetStripped.startsWith(candStripped))
     );
   });
   if (prefix) return prefix;

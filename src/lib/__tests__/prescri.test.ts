@@ -495,4 +495,102 @@ describe("prescri client (searchPrescriDrugs)", () => {
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("UPSTREAM_ERROR");
   });
+
+  it("matches bare /busca fallback candidates for Portuguese salt-prefixed drugs (Cloridrato, Oxalato, Bissulfato, Carbonato)", async () => {
+    const cases: Array<{
+      drug: SelectedDrug;
+      bareTitle: string;
+      bareSlug: string;
+    }> = [
+      {
+        drug: {
+          rxcui: "",
+          slug: "cloridrato-de-fluoxetina",
+          name: "Cloridrato de Fluoxetina",
+          normalizedName: "cloridrato de fluoxetina",
+        },
+        bareTitle: "Fluoxetina",
+        bareSlug: "fluoxetina",
+      },
+      {
+        drug: {
+          rxcui: "",
+          slug: "oxalato-de-escitalopram",
+          name: "Oxalato de Escitalopram",
+          normalizedName: "oxalato de escitalopram",
+        },
+        bareTitle: "Escitalopram",
+        bareSlug: "escitalopram",
+      },
+      {
+        drug: {
+          rxcui: "",
+          slug: "bissulfato-de-clopidogrel",
+          name: "Bissulfato de Clopidogrel",
+          normalizedName: "bissulfato de clopidogrel",
+        },
+        bareTitle: "Clopidogrel",
+        bareSlug: "clopidogrel",
+      },
+      {
+        drug: {
+          rxcui: "",
+          slug: "carbonato-de-litio",
+          name: "Carbonato de Lítio",
+          normalizedName: "carbonato de lítio",
+        },
+        bareTitle: "Lítio",
+        bareSlug: "litio",
+      },
+    ];
+
+    for (const item of cases) {
+      const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+        const url = String(input);
+        if (url.endsWith(`/bulas/${item.drug.slug}`)) {
+          return Promise.resolve(new Response(null, { status: 404 }));
+        }
+        if (url.includes("/busca?")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                resultados: [
+                  {
+                    tipo: "principio_ativo",
+                    titulo: item.bareTitle,
+                    slug: item.bareSlug,
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        if (url.endsWith(`/bulas/${item.bareSlug}`)) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                dados: {
+                  principio: { nome: item.bareTitle },
+                  secoes: [
+                    {
+                      codigo: "interacoes_medicamentosas",
+                      conteudo: "Monitorar uso concomitante.",
+                    },
+                  ],
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const record = await fetchPrescriBula(item.drug);
+      expect(record.found).toBe(true);
+      expect(record.slug).toBe(item.bareSlug);
+    }
+  });
 });

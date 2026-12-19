@@ -5,6 +5,7 @@ const CLINICAL_TABLES_BASE_URL =
   "https://clinicaltables.nlm.nih.gov/api/drug_ingredients/v3/search";
 const CACHE_TTL_SECONDS = 86400 * 7;
 const FETCH_TIMEOUT_MS = 8000;
+const TOTAL_FETCH_BUDGET_MS = 10_000;
 const MAX_PROPERTIES_LOOKUPS = 8;
 const SUFFICIENT_PRIMARY_HITS = 6;
 const CLINICAL_TABLES_MAX_LIST = 12;
@@ -79,6 +80,11 @@ const SALT_SUFFIXES = [
   "bitartrate",
   "hydrobromide",
   "magnesium",
+  "carbonate",
+  "bicarbonate",
+  "oxide",
+  "hydroxide",
+  "hyclate",
 ];
 
 /**
@@ -126,11 +132,14 @@ export function toTitleCase(text: string): string {
     .join(" ");
 }
 
-async function fetchRxNormJson<T>(url: string): Promise<T | null> {
+async function fetchRxNormJson<T>(
+  url: string,
+  timeoutMs: number = FETCH_TIMEOUT_MS
+): Promise<T | null> {
   const response = await fetch(url, {
     headers: { Accept: "application/json" },
     next: { revalidate: CACHE_TTL_SECONDS },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok) {
@@ -141,7 +150,8 @@ async function fetchRxNormJson<T>(url: string): Promise<T | null> {
 }
 
 async function resolveRxcuiProperties(
-  rxcui: string
+  rxcui: string,
+  timeoutMs: number = FETCH_TIMEOUT_MS
 ): Promise<{
   props: { rxcui: string; name: string; tty: string } | null;
   failed: boolean;
@@ -153,7 +163,8 @@ async function resolveRxcuiProperties(
 
   try {
     const data = await fetchRxNormJson<RxNormPropertiesResponse>(
-      `${RXNORM_BASE_URL}/rxcui/${encodeURIComponent(trimmed)}/properties.json`
+      `${RXNORM_BASE_URL}/rxcui/${encodeURIComponent(trimmed)}/properties.json`,
+      timeoutMs
     );
     const props = data?.properties;
     if (props?.rxcui && props?.name && props?.tty) {
@@ -215,64 +226,95 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
 
   let partialFailure = false;
   let primaryError: unknown = null;
+  const deadline = Date.now() + TOTAL_FETCH_BUDGET_MS;
+
+  const getRemainingTimeoutMs = (): number | null => {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) return null;
+    return Math.min(FETCH_TIMEOUT_MS, remainingMs);
+  };
 
   // 1. Primary single-request prefix autocomplete via NLM Clinical Tables Drug Ingredients API
-  try {
-    const ctData = await fetchRxNormJson<ClinicalTablesResponse>(
-      clinicalTablesUrl
-    );
-    const rows = Array.isArray(ctData?.[3]) ? ctData[3] : [];
-    for (const row of rows) {
-      if (!Array.isArray(row) || row.length < 2) continue;
-      const code = typeof row[0] === "string" ? row[0] : "";
-      const name = typeof row[1] === "string" ? row[1] : "";
-      if (!code || !name) continue;
-      addIfAllowed(code, name, "IN");
-    }
-  } catch (err) {
-    primaryError = err;
+  const primaryTimeoutMs = getRemainingTimeoutMs();
+  if (primaryTimeoutMs === null) {
     partialFailure = true;
+  } else {
+    try {
+      const ctData = await fetchRxNormJson<ClinicalTablesResponse>(
+        clinicalTablesUrl,
+        primaryTimeoutMs
+      );
+      const rows = Array.isArray(ctData?.[3]) ? ctData[3] : [];
+      for (const row of rows) {
+        if (!Array.isArray(row) || row.length < 2) continue;
+        const code = typeof row[0] === "string" ? row[0] : "";
+        const name = typeof row[1] === "string" ? row[1] : "";
+        if (!code || !name) continue;
+        addIfAllowed(code, name, "IN");
+      }
+    } catch (err) {
+      primaryError = err;
+      partialFailure = true;
+    }
   }
 
   // 2. Fallback to RxNorm /approximateTerm.json + /properties.json when Clinical Tables returns < 6 hits
-  // (covers typos, multi-ingredient MIN combos, and brand/synonym lookups).
+  // (covers typos and multi-ingredient MIN combos).
   if (collected.length < SUFFICIENT_PRIMARY_HITS) {
-    const approxUrl = `${RXNORM_BASE_URL}/approximateTerm.json?term=${encodeURIComponent(
-      normalizedQuery
-    )}&maxEntries=25`;
-
-    let approxData: RxNormApproximateResponse | null = null;
-    try {
-      approxData = await fetchRxNormJson<RxNormApproximateResponse>(approxUrl);
-    } catch (err) {
+    const approxTimeoutMs = getRemainingTimeoutMs();
+    if (approxTimeoutMs === null) {
+      partialFailure = true;
       if (primaryError !== null) {
         throw primaryError;
       }
-      void err;
-      partialFailure = true;
-    }
+    } else {
+      const approxUrl = `${RXNORM_BASE_URL}/approximateTerm.json?term=${encodeURIComponent(
+        normalizedQuery
+      )}&maxEntries=25`;
 
-    if (approxData) {
-      const uniqueCandidateRxcuis: string[] = [];
-
-      for (const cand of approxData.approximateGroup?.candidate ?? []) {
-        if (!cand.rxcui || seenRxcuis.has(cand.rxcui)) continue;
-        seenRxcuis.add(cand.rxcui);
-        uniqueCandidateRxcuis.push(cand.rxcui);
-        if (uniqueCandidateRxcuis.length >= MAX_PROPERTIES_LOOKUPS) break;
+      let approxData: RxNormApproximateResponse | null = null;
+      try {
+        approxData = await fetchRxNormJson<RxNormApproximateResponse>(
+          approxUrl,
+          approxTimeoutMs
+        );
+      } catch (err) {
+        if (primaryError !== null) {
+          throw primaryError;
+        }
+        void err;
+        partialFailure = true;
       }
 
-      if (uniqueCandidateRxcuis.length > 0) {
-        const resolvedList = await Promise.all(
-          uniqueCandidateRxcuis.map((rxcui) => resolveRxcuiProperties(rxcui))
-        );
+      if (approxData) {
+        const uniqueCandidateRxcuis: string[] = [];
 
-        for (const item of resolvedList) {
-          if (item.failed) {
+        for (const cand of approxData.approximateGroup?.candidate ?? []) {
+          if (!cand.rxcui || seenRxcuis.has(cand.rxcui)) continue;
+          seenRxcuis.add(cand.rxcui);
+          uniqueCandidateRxcuis.push(cand.rxcui);
+          if (uniqueCandidateRxcuis.length >= MAX_PROPERTIES_LOOKUPS) break;
+        }
+
+        if (uniqueCandidateRxcuis.length > 0) {
+          const propertiesTimeoutMs = getRemainingTimeoutMs();
+          if (propertiesTimeoutMs === null) {
             partialFailure = true;
+          } else {
+            const resolvedList = await Promise.all(
+              uniqueCandidateRxcuis.map((rxcui) =>
+                resolveRxcuiProperties(rxcui, propertiesTimeoutMs)
+              )
+            );
+
+            for (const item of resolvedList) {
+              if (item.failed) {
+                partialFailure = true;
+              }
+              if (!item.props) continue;
+              addIfAllowed(item.props.rxcui, item.props.name, item.props.tty);
+            }
           }
-          if (!item.props) continue;
-          addIfAllowed(item.props.rxcui, item.props.name, item.props.tty);
         }
       }
     }

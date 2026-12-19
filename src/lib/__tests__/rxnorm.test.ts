@@ -289,4 +289,34 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
     expect(meta.partialFailure).toBe(true);
     expect(meta.suggestions.map((r) => r.normalizedName)).toEqual(["warfarin"]);
   });
+
+  it("stops fallback lookups once the shared 10s timeout budget is exhausted", async () => {
+    let now = 3_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+
+    const fetchMock = vi.fn().mockImplementation(async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes("clinicaltables.nlm.nih.gov")) {
+        now += 6_000;
+        return jsonResponse([1, ["11289"], null, [["11289", "warfarin"]]]);
+      }
+      if (url.includes("/approximateTerm.json")) {
+        now += 5_000;
+        return jsonResponse({
+          approximateGroup: { candidate: [{ rxcui: "9001" }] },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const meta = await searchRxNormDrugsWithMeta("warfarin");
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(timeoutSpy).toHaveBeenNthCalledWith(1, 8_000);
+    expect(timeoutSpy).toHaveBeenNthCalledWith(2, 4_000);
+    expect(meta.partialFailure).toBe(true);
+    expect(meta.suggestions.map((r) => r.normalizedName)).toEqual(["warfarin"]);
+  });
 });

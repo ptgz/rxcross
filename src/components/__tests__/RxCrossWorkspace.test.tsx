@@ -117,4 +117,115 @@ describe("RxCrossWorkspace", () => {
       fetchMock.mock.calls.some(([u]) => String(u).includes("region=br"))
     ).toBe(true);
   });
+
+  it("surfaces an error alert when a region switch partially fails instead of silently dropping failed drugs", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/?region=us&drugs=dipyrone,ibuprofen"
+    );
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("region=us") && url.includes("dipyrone")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            suggestions: [
+              {
+                rxcui: "3500",
+                name: "Dipyrone",
+                normalizedName: "dipyrone",
+                displayLabel: "Dipyrone",
+              },
+            ],
+          }),
+        } as Response);
+      }
+      if (url.includes("region=us") && url.includes("ibuprofen")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            suggestions: [
+              {
+                rxcui: "5640",
+                name: "Ibuprofen",
+                normalizedName: "ibuprofen",
+                displayLabel: "Ibuprofen",
+              },
+            ],
+          }),
+        } as Response);
+      }
+      if (url === "/api/check") {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            region: "us",
+            checkedAt: "2026-12-18T10:00:00.000Z",
+            drugs: [],
+            pairs: [],
+            summary: {
+              totalDrugs: 2,
+              totalPairs: 1,
+              pairsWithMentions: 0,
+              directMentionPairs: 0,
+              classMentionPairs: 0,
+              sharedRiskPairs: 0,
+              crossSensitivityPairs: 0,
+              drugsWithBoxedWarning: 0,
+              drugsNotFound: 0,
+              rateLimited: false,
+            },
+          }),
+        } as Response);
+      }
+      if (url.includes("region=br") && url.includes("dipirona")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            suggestions: [
+              {
+                rxcui: "",
+                slug: "dipirona",
+                name: "Dipirona",
+                normalizedName: "dipirona",
+                displayLabel: "Dipirona",
+              },
+            ],
+          }),
+        } as Response);
+      }
+      if (url.includes("region=br")) {
+        return Promise.resolve({
+          ok: false,
+          status: 429,
+          json: async () => ({
+            error: "Too many search requests. Please wait a moment and try again.",
+          }),
+        } as Response);
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    await act(async () => {
+      render(<RxCrossWorkspace initialRegion="us" />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const brRadio = screen.getByRole("radio", { name: /BR \(ANVISA\)/i });
+    await act(async () => {
+      fireEvent.click(brRadio);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(window.location.search).toContain("region=br");
+    expect(screen.getByText("Dipirona")).toBeTruthy();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Too many search requests");
+  });
 });

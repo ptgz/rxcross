@@ -134,6 +134,28 @@ describe("share URL helpers", () => {
         },
       ])?.rxcui
     ).toBe("3");
+    expect(
+      pickBestDrugSuggestion("bissulfato de clopidogrel", [
+        {
+          rxcui: "",
+          slug: "clopidogrel",
+          name: "Clopidogrel",
+          normalizedName: "clopidogrel",
+          displayLabel: "Clopidogrel",
+        },
+      ])?.slug
+    ).toBe("clopidogrel");
+    expect(
+      pickBestDrugSuggestion("carbonato de lítio", [
+        {
+          rxcui: "",
+          slug: "litio",
+          name: "Lítio",
+          normalizedName: "lítio",
+          displayLabel: "Lítio",
+        },
+      ])?.slug
+    ).toBe("litio");
     expect(pickBestDrugSuggestion("warfarin", [])).toBeNull();
   });
 

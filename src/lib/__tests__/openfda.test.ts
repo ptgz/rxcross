@@ -103,10 +103,7 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     );
     expect(searches).toEqual([
       'openfda.generic_name.exact:"WARFARIN SODIUM" AND _exists_:drug_interactions',
-      'openfda.generic_name.exact:"WARFARIN SODIUM"',
-      'openfda.rxcui:"855288"',
       'openfda.generic_name:"warfarin sodium" AND _exists_:drug_interactions',
-      'openfda.generic_name:"warfarin sodium"',
       'openfda.generic_name:"warfarin" AND _exists_:drug_interactions',
     ]);
     expect(record.found).toBe(true);
@@ -976,5 +973,249 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("NOT_FOUND");
     expect(record.genericNames).toEqual([]);
+  });
+
+  it("rejects salt-suffix wrong-drug substitutions (Potassium/Calcium/Magnesium/Sodium) and multi-element or WITH combos", async () => {
+    const potassiumDrug: SelectedDrug = {
+      rxcui: "8588",
+      name: "Potassium",
+      normalizedName: "potassium",
+    };
+    const calciumDrug: SelectedDrug = {
+      rxcui: "1895",
+      name: "Calcium",
+      normalizedName: "calcium",
+    };
+
+    // 1. Potassium must NEVER accept LOSARTAN POTASSIUM (even with matching RxCUI or rich interactions)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: "losartan-potassium-wrong",
+                  openfda: {
+                    generic_name: ["LOSARTAN POTASSIUM"],
+                    rxcui: ["8588"],
+                    pharm_class_epc: ["Angiotensin 2 Receptor Blocker [EPC]"],
+                  },
+                  boxed_warning: ["WARNING: FETAL TOXICITY"],
+                  drug_interactions: ["NSAIDs may reduce antihypertensive effect."],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        )
+      )
+    );
+    const potassiumWrong = await fetchOpenFdaLabel(potassiumDrug);
+    expect(potassiumWrong.found).toBe(false);
+    expect(potassiumWrong.errorCode).toBe("NOT_FOUND");
+
+    // 2. Calcium must NEVER accept ATORVASTATIN CALCIUM
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: "atorvastatin-calcium-wrong",
+                  openfda: {
+                    generic_name: ["ATORVASTATIN CALCIUM"],
+                    pharm_class_epc: ["HMG-CoA Reductase Inhibitor [EPC]"],
+                  },
+                  drug_interactions: ["Strong CYP3A4 inhibitors increase myopathy risk."],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        )
+      )
+    );
+    const calciumWrong = await fetchOpenFdaLabel(calciumDrug);
+    expect(calciumWrong.found).toBe(false);
+    expect(calciumWrong.errorCode).toBe("NOT_FOUND");
+
+    // 3. Potassium DOES accept POTASSIUM CHLORIDE (stripped base === "potassium") while ignoring LOSARTAN POTASSIUM
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "losartan-potassium-wrong",
+                openfda: { generic_name: ["LOSARTAN POTASSIUM"] },
+                drug_interactions: ["Long unrelated text ".repeat(50)],
+              },
+              {
+                set_id: "potassium-chloride-valid",
+                openfda: { generic_name: ["POTASSIUM CHLORIDE"] },
+                drug_interactions: ["ACE inhibitors increase risk of hyperkalemia."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+    );
+    const potassiumValid = await fetchOpenFdaLabel(potassiumDrug);
+    expect(potassiumValid.found).toBe(true);
+    expect(potassiumValid.setId).toBe("potassium-chloride-valid");
+
+    // 4. Multi-element distinct-ingredient arrays and WITH phrasing are rejected as combos for single-ingredient targets
+    const acetaminophenDrug: SelectedDrug = {
+      rxcui: "161",
+      name: "Acetaminophen",
+      normalizedName: "acetaminophen",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: "array-split-combo",
+                  openfda: {
+                    generic_name: ["ACETAMINOPHEN", "HYDROCODONE BITARTRATE"],
+                  },
+                  boxed_warning: ["WARNING: OPIOID ADDICTION."],
+                  drug_interactions: ["CNS depressants interaction."],
+                },
+                {
+                  set_id: "with-phrase-combo",
+                  openfda: {
+                    generic_name: ["HYDROCODONE BITARTRATE WITH ACETAMINOPHEN"],
+                  },
+                  boxed_warning: ["WARNING: OPIOID ADDICTION."],
+                  drug_interactions: ["CNS depressants interaction."],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        )
+      )
+    );
+    const comboRejected = await fetchOpenFdaLabel(acetaminophenDrug);
+    expect(comboRejected.found).toBe(false);
+    expect(comboRejected.errorCode).toBe("NOT_FOUND");
+  });
+
+  it("defers interaction-less exact single-ingredient labels in favor of Rx drug_interactions or OTC ask_doctor_or_pharmacist labels", async () => {
+    // 1. Diclofenac tries generic_name:"diclofenac" AND _exists_:drug_interactions BEFORE unconstrained exact:"DICLOFENAC"
+    const diclofenacDrug: SelectedDrug = {
+      rxcui: "3355",
+      name: "Diclofenac",
+      normalizedName: "diclofenac",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL) => {
+        const search = new URL(String(input)).searchParams.get("search") ?? "";
+        if (search === 'openfda.generic_name.exact:"DICLOFENAC"') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                results: [
+                  {
+                    set_id: "diclofenac-otc-warnings-only",
+                    openfda: { generic_name: ["DICLOFENAC"] },
+                    warnings: ["Topical warnings only."],
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        if (
+          search ===
+          'openfda.generic_name:"diclofenac" AND _exists_:drug_interactions'
+        ) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                results: [
+                  {
+                    set_id: "diclofenac-rx-full",
+                    openfda: { generic_name: ["DICLOFENAC SODIUM"] },
+                    drug_interactions: ["Concomitant warfarin increases GI bleeding."],
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      })
+    );
+
+    const dicloRecord = await fetchOpenFdaLabel(diclofenacDrug);
+    expect(dicloRecord.found).toBe(true);
+    expect(dicloRecord.setId).toBe("diclofenac-rx-full");
+
+    // 2. When no _exists_:drug_interactions label exists, defers warnings-only exact label to pick OTC ask_doctor_or_pharmacist
+    const acetaDrug: SelectedDrug = {
+      rxcui: "161",
+      name: "Acetaminophen",
+      normalizedName: "acetaminophen",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL) => {
+        const search = new URL(String(input)).searchParams.get("search") ?? "";
+        if (search === 'openfda.generic_name.exact:"ACETAMINOPHEN"') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                results: [
+                  {
+                    set_id: "aceta-warnings-only",
+                    openfda: { generic_name: ["ACETAMINOPHEN"] },
+                    warnings: ["Liver warning only."],
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        if (search === 'openfda.generic_name:"acetaminophen"') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                results: [
+                  {
+                    set_id: "aceta-otc-interactions",
+                    openfda: { generic_name: ["ACETAMINOPHEN"] },
+                    warnings: ["Liver warning."],
+                    ask_doctor_or_pharmacist: [
+                      "Ask a doctor or pharmacist before use if taking warfarin.",
+                    ],
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      })
+    );
+
+    const acetaRecord = await fetchOpenFdaLabel(acetaDrug);
+    expect(acetaRecord.found).toBe(true);
+    expect(acetaRecord.setId).toBe("aceta-otc-interactions");
   });
 });

@@ -69,41 +69,46 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     expect(record.sections.adverse_reactions).toEqual(["Hemorrhage"]);
   });
 
-  it("falls back to salt-stripped generic name when exact salt query returns 404", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(new Response(null, { status: 404 }))
-      .mockResolvedValueOnce(new Response(null, { status: 404 }))
-      .mockResolvedValueOnce(new Response(null, { status: 404 }))
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            results: [
-              {
-                set_id: "salt-fallback-id",
-                openfda: {
-                  generic_name: ["WARFARIN"],
+  it("falls back to salt-stripped generic name when exact salt queries return 404", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const search = new URL(String(input)).searchParams.get("search") ?? "";
+      if (
+        search === 'openfda.generic_name:"warfarin" AND _exists_:drug_interactions'
+      ) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: "salt-fallback-id",
+                  openfda: {
+                    generic_name: ["WARFARIN"],
+                  },
+                  drug_interactions: ["Concomitant aspirin increases bleeding risk."],
                 },
-                drug_interactions: ["Concomitant aspirin increases bleeding risk."],
-              },
-            ],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } }
-        )
-      );
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     const record = await fetchOpenFdaLabel(warfarinSodiumDrug);
 
-    expect(fetchMock).toHaveBeenCalledTimes(4);
-    const firstSearch = new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get("search");
-    const secondSearch = new URL(String(fetchMock.mock.calls[1]?.[0])).searchParams.get("search");
-    const thirdSearch = new URL(String(fetchMock.mock.calls[2]?.[0])).searchParams.get("search");
-    const fourthSearch = new URL(String(fetchMock.mock.calls[3]?.[0])).searchParams.get("search");
-    expect(firstSearch).toBe('openfda.generic_name.exact:"WARFARIN SODIUM"');
-    expect(secondSearch).toBe('openfda.rxcui:"855288"');
-    expect(thirdSearch).toBe('openfda.generic_name:"warfarin sodium"');
-    expect(fourthSearch).toBe('openfda.generic_name:"warfarin"');
+    const searches = fetchMock.mock.calls.map(([u]) =>
+      new URL(String(u)).searchParams.get("search")
+    );
+    expect(searches).toEqual([
+      'openfda.generic_name.exact:"WARFARIN SODIUM" AND _exists_:drug_interactions',
+      'openfda.generic_name.exact:"WARFARIN SODIUM"',
+      'openfda.rxcui:"855288"',
+      'openfda.generic_name:"warfarin sodium" AND _exists_:drug_interactions',
+      'openfda.generic_name:"warfarin sodium"',
+      'openfda.generic_name:"warfarin" AND _exists_:drug_interactions',
+    ]);
     expect(record.found).toBe(true);
     expect(record.setId).toBe("salt-fallback-id");
   });
@@ -118,7 +123,7 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
 
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("NOT_FOUND");
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(7);
   });
 
   it("returns RATE_LIMITED immediately on HTTP 429", async () => {
@@ -175,7 +180,7 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
 
     const record = await fetchOpenFdaLabel(warfarinDrug);
 
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(7);
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("UPSTREAM_ERROR");
   });
@@ -244,15 +249,15 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     });
 
     expect(fetchMock).toHaveBeenCalled();
-    const calledUrl = String(fetchMock.mock.calls[2]?.[0]);
-    expect(calledUrl).toContain(
-      `search=${encodeURIComponent('openfda.generic_name:"vitamin b12 & folate + zinc"')}`
+    const calledUrls = fetchMock.mock.calls.map(([u]) => String(u));
+    const expectedExpr = 'openfda.generic_name:"vitamin b12 & folate + zinc"';
+    const matchingUrl = calledUrls.find((u) =>
+      u.includes(`search=${encodeURIComponent(expectedExpr)}&`)
     );
-    const parsed = new URL(calledUrl);
+    expect(matchingUrl).toBeDefined();
+    const parsed = new URL(matchingUrl!);
     expect(parsed.searchParams.get("limit")).toBe("5");
-    expect(parsed.searchParams.get("search")).toBe(
-      'openfda.generic_name:"vitamin b12 & folate + zinc"'
-    );
+    expect(parsed.searchParams.get("search")).toBe(expectedExpr);
   });
 
   it("selects the richest candidate out of limit=5 results instead of an empty first label", async () => {
@@ -459,7 +464,9 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     expect(record.setId).toBe("plain-no-rxcui");
     expect(record.hasBoxedWarning).toBe(false);
     const firstSearch = new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get("search");
-    expect(firstSearch).toBe('openfda.generic_name.exact:"ACETAMINOPHEN"');
+    expect(firstSearch).toBe(
+      'openfda.generic_name.exact:"ACETAMINOPHEN" AND _exists_:drug_interactions'
+    );
   });
 
   it("keeps trying remaining attempts if an earlier attempt only returns multi-ingredient combos for a single-ingredient target", async () => {
@@ -836,5 +843,138 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
           m.matchType === "class" && m.primaryMatchedTerm === "anticoagulants"
       )
     ).toBe(true);
+  });
+
+  it("prioritizes _exists_:drug_interactions Rx labels, prefers rich drug_interactions over tiny stubs, and does not stop early on interactionless MIN labels", async () => {
+    // 1. Prefer 3,700-char Rx drug_interactions over a 494-char malformed stub even when the stub has longer warnings
+    const stubText = "Preexisting asthma bronchospasm stub.".padEnd(494, " ");
+    const richRxText =
+      "7 DRUG INTERACTIONS Concomitant warfarin, SSRIs, lithium, methotrexate, and ACE inhibitors require monitoring. ".repeat(
+        20
+      );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "ibuprofen-malformed-stub",
+                openfda: { generic_name: ["IBUPROFEN"] },
+                drug_interactions: [stubText],
+                warnings: ["Long warnings text ".repeat(500)],
+                contraindications: ["Asthma."],
+                boxed_warning: ["GI bleeding."],
+              },
+              {
+                set_id: "ibuprofen-rich-rx",
+                openfda: { generic_name: ["IBUPROFEN"] },
+                drug_interactions: [richRxText],
+                warnings: ["Standard warnings."],
+                contraindications: ["Active bleeding."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+    );
+
+    const ibuRecord = await fetchOpenFdaLabel({
+      rxcui: "5640",
+      name: "Ibuprofen",
+      normalizedName: "ibuprofen",
+    });
+    expect(ibuRecord.setId).toBe("ibuprofen-rich-rx");
+
+    // 2. MIN combo does not stop early on an interaction-less label when a subsequent attempt has drug_interactions
+    const tmpSmxMock = vi.fn().mockImplementation((input: string | URL) => {
+      const search = new URL(String(input)).searchParams.get("search") ?? "";
+      if (
+        search ===
+        'openfda.generic_name:"sulfamethoxazole and trimethoprim" AND _exists_:drug_interactions'
+      ) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: "tmpsmx-full-rx",
+                  openfda: {
+                    generic_name: ["SULFAMETHOXAZOLE AND TRIMETHOPRIM"],
+                  },
+                  drug_interactions: [
+                    "Sulfamethoxazole inhibits CYP2C9 and potentiates warfarin anticoagulation.",
+                  ],
+                  warnings: ["Embryofetal toxicity."],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      if (search === 'openfda.rxcui:"19831" AND _exists_:drug_interactions') {
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "tmpsmx-no-di",
+                openfda: { generic_name: ["SULFAMETHOXAZOLE, TRIMETHOPRIM"] },
+                warnings: ["Warnings only without interactions."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      );
+    });
+    vi.stubGlobal("fetch", tmpSmxMock);
+
+    const tmpSmxRecord = await fetchOpenFdaLabel({
+      rxcui: "19831",
+      name: "Sulfamethoxazole / Trimethoprim",
+      normalizedName: "sulfamethoxazole / trimethoprim",
+    });
+    expect(tmpSmxRecord.found).toBe(true);
+    expect(tmpSmxRecord.setId).toBe("tmpsmx-full-rx");
+  });
+
+  it("returns NOT_FOUND instead of falling back to a combination label for single-ingredient targets", async () => {
+    const hydrocodoneDrug: SelectedDrug = {
+      rxcui: "5489",
+      name: "Hydrocodone",
+      normalizedName: "hydrocodone",
+    };
+
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "hydrocodone-apap-combo",
+                openfda: {
+                  generic_name: ["HYDROCODONE BITARTRATE AND ACETAMINOPHEN"],
+                },
+                drug_interactions: ["CNS depressants interaction."],
+                warnings: ["Acetaminophen hepatotoxicity warning."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchOpenFdaLabel(hydrocodoneDrug);
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("NOT_FOUND");
+    expect(record.genericNames).toEqual([]);
   });
 });

@@ -57,24 +57,13 @@ describe("GET /api/drugs", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
 
-  it("returns RxNorm suggestions with s-maxage Cache-Control on successful US lookup", async () => {
+  it("returns Clinical Tables + RxNorm suggestions with s-maxage Cache-Control on successful US lookup", async () => {
     const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
       const url = String(input);
-      if (url.includes("/drugs.json")) {
+      if (url.includes("clinicaltables.nlm.nih.gov")) {
         return Promise.resolve(
           new Response(
-            JSON.stringify({
-              drugGroup: {
-                conceptGroup: [
-                  {
-                    tty: "IN",
-                    conceptProperties: [
-                      { rxcui: "11289", name: "warfarin", tty: "IN" },
-                    ],
-                  },
-                ],
-              },
-            }),
+            JSON.stringify([1, ["11289"], null, [["11289", "warfarin"]]]),
             { status: 200, headers: { "content-type": "application/json" } }
           )
         );
@@ -175,9 +164,9 @@ describe("GET /api/drugs", () => {
       "fetch",
       vi.fn().mockImplementation((input: string | URL) => {
         const url = String(input);
-        if (url.includes("/drugs.json")) {
+        if (url.includes("clinicaltables.nlm.nih.gov")) {
           return Promise.resolve(
-            new Response(JSON.stringify({ drugGroup: {} }), {
+            new Response(JSON.stringify([0, [], null, []]), {
               status: 200,
               headers: { "content-type": "application/json" },
             })
@@ -201,21 +190,10 @@ describe("GET /api/drugs", () => {
       "fetch",
       vi.fn().mockImplementation((input: string | URL) => {
         const url = String(input);
-        if (url.includes("/drugs.json")) {
+        if (url.includes("clinicaltables.nlm.nih.gov")) {
           return Promise.resolve(
             new Response(
-              JSON.stringify({
-                drugGroup: {
-                  conceptGroup: [
-                    {
-                      tty: "IN",
-                      conceptProperties: [
-                        { rxcui: "11289", name: "warfarin", tty: "IN" },
-                      ],
-                    },
-                  ],
-                },
-              }),
+              JSON.stringify([1, ["11289"], null, [["11289", "warfarin"]]]),
               { status: 200, headers: { "content-type": "application/json" } }
             )
           );

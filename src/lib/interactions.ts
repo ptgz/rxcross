@@ -322,7 +322,7 @@ const CROSS_SENSITIVITY_CUES = [
 ];
 
 const CONCOMITANT_USE_GUARD_REGEX =
-  /(?<![a-z0-9])(?:concomitant(?:ly)?|coadministr\w*|co-administr\w*|concurrent(?:ly)?|simultane\w*|contraindicated with|contraindicad[oa] com|uso concomitante|administracao concomitante|uso simultaneo)(?![a-z0-9])/i;
+  /(?<![a-z0-9])(?:concomitant(?:ly)?|coadministr\w*|co-administr\w*|concurrent(?:ly)?|simultane\w*|contraindicated with|combined with|in combination with|given with|taken with|(?<!after\s)taking [^.]{0,40} with|contraindicad[oa] com|uso concomitante|administracao concomitante|uso simultaneo|em combinacao com|associad[oa] com|administrad[oa] com)(?![a-z0-9])/i;
 
 export function hasConcomitantCue(text: string): boolean {
   if (!text) return false;
@@ -456,7 +456,10 @@ const OTC_BRAND_STOPWORDS = new Set([
 ]);
 
 const ABSENCE_PRE_NEGATION_REGEX =
-  /(?<![a-z0-9])(?:no (?:evidence of|cases? of|reports? of|risk of|clinically (?:relevant|significant)|significant|qt|qtc|prolongation|inhibition|induction|bleeding|hemorrhage|hyperkalemia|hepatotoxicity|nephrotoxicity|serotonin|torsades|acute|renal|hepatic|liver|kidney|drug-induced|cyp\w*|effect|change)|does not (?:significantly |clinically |markedly |appear to )?(?:cause|prolong|inhibit|induce|increase|affect|produce|result in|lead to)|did not (?:significantly |clinically )?(?:cause|prolong|inhibit|induce|increase|affect|produce|show|demonstrate|observe|report)|(?:is|are|was|were|has|have) not (?:been )?(?:associated with|expected|observed|reported|seen|shown|identified|linked to)|not (?:associated with|expected|observed|reported|seen|shown|likely to cause)|without (?:evidence of|prolongation|inhibition|induction|bleeding|risk of|clinically (?:relevant|significant)|significant|causing|increasing)|neither|nor|ausencia de|sem (?:evidencia de|prolongamento|casos? de|relatos? de|risco de|inibicao|inducao|alterac(?:ao|oes)|efeitos?)|nao (?:houve|causa|prolonga|inibe|induz|aumenta|produz|provoca|altera|apresentou|foi observad[oa]|foram observad[oa]s|foi relatad[oa]|foram relatad[oa]s|ha evidencia de|esta associad[oa] a|estao associad[oa]s a|e esperad[oa]|sao esperad[oa]s|se observou))(?![a-z0-9])/i;
+  /(?<![a-z0-9])(?:no (?:evidence of|cases? of|reports? of|risk of|clinically (?:relevant|significant)|significant|qt|qtc|prolongation|inhibition|induction|bleeding|hemorrhage|hyperkalemia|hepatotoxicity|nephrotoxicity|serotonin|torsades|acute|renal|hepatic|liver|kidney|drug-induced|cyp\w*|effect|change)|does not (?:significantly |clinically |markedly |appear to )?(?:cause|prolong|inhibit|induce|increase|affect|produce|result in|lead to)|did not (?:significantly |clinically )?(?:cause|prolong|inhibit|induce|increase|affect|produce|show|demonstrate|observe|report)|(?:is|are|was|were|has|have) not (?:been )?(?:associated with|expected|observed|reported|seen|shown|identified|linked to|metabolized (?:by|via)|metabolised (?:by|via)|a (?:substrate|inhibitor|inducer)|an (?:inhibitor|inducer))|not (?:associated with|expected|observed|reported|seen|shown|likely to cause|metabolized (?:by|via)|metabolised (?:by|via))|without (?:evidence of|prolongation|inhibition|induction|bleeding|risk of|clinically (?:relevant|significant)|significant|causing|increasing)|neither|nor|ausencia de|sem (?:evidencia de|prolongamento|casos? de|relatos? de|risco de|inibicao|inducao|alterac(?:ao|oes)|efeitos?)|nao (?:houve|causa|prolonga|inibe|induz|aumenta|produz|provoca|altera|apresentou|foi observad[oa]|foram observad[oa]s|foi relatad[oa]|foram relatad[oa]s|ha evidencia de|esta associad[oa] a|estao associad[oa]s a|e esperad[oa]|sao esperad[oa]s|e metabolizad[oa] (?:por|pel[oa]|via)|e (?:um |uma )?(?:inibidor|indutor|substrato)|se observou))(?![a-z0-9])/i;
+
+const PASSIVE_COPULA_NEGATION_REGEX =
+  /(?<![a-z0-9])(?:(?:is|are|was|were)\s+not\s+(?:significantly\s+|clinically\s+|extensively\s+|primarily\s+|substantially\s+)?(?:metabolized|metabolised)\s+(?:by|via)|not\s+(?:significantly\s+|clinically\s+|extensively\s+|primarily\s+|substantially\s+)?(?:metabolized|metabolised)\s+(?:by|via)|(?:is|are|was|were)\s+not\s+(?:a|an)\s+(?:strong\s+|potent\s+|moderate\s+|weak\s+|major\s+|significant\s+)?(?:(?:cytochrome\s+p450\s+|cyp\s*)(?:3a4|2d6)\s+)?(?:substrate|inhibitor|inducer)|(?:is|are|was|were)\s+not\s+(?:substrates|inhibitors|inducers)|nao\s+(?:e|sao|foi|foram)\s+(?:significativamente\s+|clinicamente\s+|extensivamente\s+|principalmente\s+)?metabolizad[oa]s?\s+(?:por|pel[oa]|via)|nao\s+(?:e|sao)\s+(?:um\s+|uma\s+)?(?:potente\s+|forte\s+|moderad[oa]\s+|frac[oa]\s+)?(?:(?:citocromo\s+p450\s+|cyp\s*)(?:3a4|2d6)\s+)?(?:inibidor(?:es|a|as)?|indutor(?:es|a|as)?|substrato(?:s)?))(?![a-z0-9])/i;
 
 const IMMEDIATE_PRE_ABSENCE_REGEX = /(?:^|(?<![a-z0-9]))(?:no|without)\s+$/i;
 
@@ -476,9 +479,11 @@ export function isLocallyNegated(
   if (boundaryMatch) {
     before = before.slice(boundaryMatch.index + 1);
   }
+  const clauseUpToMatchEnd = `${before}${foldedText.slice(matchStart, matchEnd)}`;
   if (
     IMMEDIATE_PRE_ABSENCE_REGEX.test(before) ||
-    ABSENCE_PRE_NEGATION_REGEX.test(before)
+    ABSENCE_PRE_NEGATION_REGEX.test(before) ||
+    PASSIVE_COPULA_NEGATION_REGEX.test(clauseUpToMatchEnd)
   ) {
     return true;
   }
@@ -548,8 +553,11 @@ const PT_SALT_SUFFIXES = new Set([
   "trometamol",
 ]);
 
+const PT_PREPOSITIONAL_SALT_SUFFIX_RE =
+  /\s+de\s+(?:sodio|potassio|calcio|magnesio)$/;
+
 function stripPortugueseSalt(value: string): string {
-  let folded = foldDiacritics(value).toLowerCase().trim();
+  let folded = foldDiacritics(value).toLowerCase().replace(/\s+/g, " ").trim();
   for (const prefix of PT_SALT_PREFIXES) {
     if (folded.startsWith(prefix)) {
       folded = folded.slice(prefix.length).trim();
@@ -560,7 +568,16 @@ function stripPortugueseSalt(value: string): string {
   while (words.length > 1 && PT_SALT_SUFFIXES.has(words[words.length - 1])) {
     words.pop();
   }
-  return words.join(" ");
+  let stripped = words.join(" ");
+  if (PT_PREPOSITIONAL_SALT_SUFFIX_RE.test(stripped)) {
+    const candidate = stripped
+      .replace(PT_PREPOSITIONAL_SALT_SUFFIX_RE, "")
+      .trim();
+    if (candidate) {
+      stripped = candidate;
+    }
+  }
+  return stripped;
 }
 
 function capSectionText(text: string, maxChars = MAX_FULL_SECTION_CHARS): string {
@@ -1324,16 +1341,17 @@ export function buildInteractionReport(
       totalDrugs: drugs.length,
       totalPairs: pairs.length,
       pairsWithMentions: pairs.filter((p) => p.status === "mention_found").length,
-      directMentionPairs: pairs.filter(
-        (p) => p.matchType === "direct" || p.matchType === "both"
+      directMentionPairs: pairs.filter((p) =>
+        p.matches.some((m) => m.matchType === "direct")
       ).length,
-      classMentionPairs: pairs.filter(
-        (p) => p.matchType === "class" || p.matchType === "both"
+      classMentionPairs: pairs.filter((p) =>
+        p.matches.some((m) => m.matchType === "class")
       ).length,
-      sharedRiskPairs: pairs.filter((p) => p.matchType === "shared_risk")
-        .length,
-      crossSensitivityPairs: pairs.filter(
-        (p) => p.matchType === "cross_sensitivity"
+      sharedRiskPairs: pairs.filter((p) =>
+        p.matches.some((m) => m.matchType === "shared_risk")
+      ).length,
+      crossSensitivityPairs: pairs.filter((p) =>
+        p.matches.some((m) => m.matchType === "cross_sensitivity")
       ).length,
       drugsWithBoxedWarning: drugsSummary.filter((d) => d.hasBoxedWarning).length,
       drugsNotFound: drugsSummary.filter((d) => !d.foundInOpenFda).length,

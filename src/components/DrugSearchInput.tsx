@@ -83,6 +83,15 @@ export function DrugSearchInput({
     };
   }, []);
 
+  // Abort any in-flight multi-drug batch if selectedDrugs changes externally
+  useEffect(() => {
+    if (multiAbortRef.current) {
+      multiAbortRef.current.abort();
+      multiAbortRef.current = null;
+      setIsResolvingMulti(false);
+    }
+  }, [selectedDrugs]);
+
   // Keep keyboard-highlighted option scrolled into view
   useEffect(() => {
     if (!isOpen || activeIndex < 0) return;
@@ -294,6 +303,10 @@ export function DrugSearchInput({
         }
       }
 
+      if (multiAbortRef.current === controller) {
+        multiAbortRef.current = null;
+      }
+
       if (resolved.length > 0) {
         if (onSelectMany) {
           onSelectMany(resolved);
@@ -410,7 +423,7 @@ export function DrugSearchInput({
           id="drug-search-input"
           type="text"
           role="combobox"
-          aria-expanded={isOpen}
+          aria-expanded={isOpen && hasListboxOptions}
           aria-controls={isOpen && hasListboxOptions ? listboxId : undefined}
           aria-autocomplete="list"
           aria-activedescendant={
@@ -459,6 +472,11 @@ export function DrugSearchInput({
               setIsLoading(false);
               setActiveIndex(cached.length > 0 ? 0 : -1);
               setIsOpen(true);
+            } else {
+              setSuggestions([]);
+              setActiveIndex(-1);
+              setErrorMessage(null);
+              setIsOpen(false);
             }
           }}
           onFocus={() => {
@@ -523,6 +541,7 @@ export function DrugSearchInput({
               <ul
                 id={listboxId}
                 role="listbox"
+                aria-label={t.label}
                 className="divide-y divide-border/60"
               >
                 <li
@@ -568,7 +587,11 @@ export function DrugSearchInput({
               {errorMessage}
             </div>
           ) : suggestions.length === 0 && !isLoading ? (
-            <div className="px-4 py-3 text-sm text-muted">
+            <div
+              role="status"
+              aria-live="polite"
+              className="px-4 py-3 text-sm text-muted"
+            >
               {t.emptyPrefix}{" "}
               <span className="font-medium text-ink">
                 &ldquo;{query}&rdquo;
@@ -581,6 +604,7 @@ export function DrugSearchInput({
             <ul
               id={listboxId}
               role="listbox"
+              aria-label={t.label}
               className="max-h-72 divide-y divide-border/60 overflow-y-auto"
             >
               {suggestions.map((item, idx) => {

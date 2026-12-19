@@ -22,7 +22,7 @@ describe("DrugSearchInput", () => {
     vi.useRealTimers();
   });
 
-  it("clears the searching spinner immediately on selection and does not poison cache when an in-flight res.json() is aborted", async () => {
+  it("aborts an in-flight res.json() cleanly on input change without poisoning cache, and clears stale suggestions so Enter during debounce cannot select the previous drug", async () => {
     vi.useFakeTimers();
 
     const deferredSecondJson = createDeferred<{
@@ -96,37 +96,32 @@ describe("DrugSearchInput", () => {
       await vi.advanceTimersByTimeAsync(260);
     });
 
-    const suggestionBtn = screen.getByRole("option", { name: /Warfarin/i });
-    expect(suggestionBtn).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Warfarin/i })).toBeTruthy();
 
-    // 2. Trigger second in-flight keystroke fetch whose res.json() stays pending
+    // 2. Change to an uncached query — stale suggestions clear immediately so Enter cannot add Warfarin
     fireEvent.change(input, { target: { value: "warfar" } });
+    expect(screen.queryByRole("option", { name: /Warfarin/i })).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // 3. Let the second fetch start with res.json() pending
     await act(async () => {
       await vi.advanceTimersByTimeAsync(260);
     });
-
     expect(screen.getByText("Searching")).toBeTruthy();
 
-    // 3. Select the suggestion before the second fetch's res.json() resolves
-    fireEvent.click(suggestionBtn);
-
-    expect(onSelect).toHaveBeenCalledWith({
-      rxcui: "11289",
-      slug: undefined,
-      name: "Warfarin",
-      normalizedName: "warfarin",
-    });
+    // 4. Clear input back below min length — aborts in-flight res.json() and clears spinner
+    fireEvent.change(input, { target: { value: "" } });
     expect(screen.queryByText("Searching")).toBeNull();
-    expect((input as HTMLInputElement).value).toBe("");
     expect(secondSignal?.aborted).toBe(true);
 
-    // 4. Resolve the aborted res.json() with empty array
+    // 5. Resolve the aborted res.json() with empty array
     await act(async () => {
       deferredSecondJson.resolve({ suggestions: [] });
       await Promise.resolve();
     });
 
-    // 5. Re-typing "warfar" must trigger a fresh fetch (cache was NOT poisoned)
+    // 6. Re-typing "warfar" must trigger a fresh fetch (cache was NOT poisoned)
     const callsBeforeRetype = fetchMock.mock.calls.length;
     fireEvent.change(input, { target: { value: "warfar" } });
     await act(async () => {
@@ -320,6 +315,68 @@ describe("DrugSearchInput", () => {
     fireEvent.keyDown(input, { key: "ArrowDown" });
     expect(input.getAttribute("aria-expanded")).toBe("true");
     expect(input.getAttribute("aria-activedescendant")).toBeTruthy();
+    expect(screen.getByRole("listbox", { name: translations.us.search.label })).toBeTruthy();
     expect(screen.getByRole("option", { name: /Warfarin/i })).toBeTruthy();
+  });
+
+  it("sets role=status on empty results with aria-expanded=false and aborts in-flight multi-drug batch when selectedDrugs changes externally", async () => {
+    vi.useFakeTimers();
+
+    const deferredMulti = createDeferred<Response>();
+    let multiSignal: AbortSignal | null | undefined;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.includes("q=zzzznone&")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ suggestions: [] }),
+        } as Response);
+      }
+      multiSignal = init?.signal;
+      return deferredMulti.promise;
+    });
+
+    const onSelectMany = vi.fn();
+    const { rerender } = render(
+      <DrugSearchInput
+        region="us"
+        selectedDrugs={[]}
+        maxDrugs={8}
+        onSelect={vi.fn()}
+        onSelectMany={onSelectMany}
+      />
+    );
+
+    const input = screen.getByRole("combobox");
+
+    // Empty-results panel announces via role="status" and keeps aria-expanded consistent with aria-controls
+    fireEvent.change(input, { target: { value: "zzzznone" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260);
+    });
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("zzzznone");
+    expect(input.getAttribute("aria-controls")).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+
+    // Start multi-drug lookup then change selectedDrugs externally
+    fireEvent.change(input, { target: { value: "warfarin + aspirin" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(multiSignal?.aborted).toBe(false);
+
+    rerender(
+      <DrugSearchInput
+        region="us"
+        selectedDrugs={[
+          { rxcui: "5640", name: "Ibuprofen", normalizedName: "ibuprofen" },
+        ]}
+        maxDrugs={8}
+        onSelect={vi.fn()}
+        onSelectMany={onSelectMany}
+      />
+    );
+    expect(multiSignal?.aborted).toBe(true);
   });
 });

@@ -334,7 +334,7 @@ export function InteractionChecker({
     }
 
     const terms = parseShareDrugsParam(window.location.search);
-    if (terms.length < 2) return;
+    if (terms.length === 0) return;
 
     const controller = new AbortController();
     hydrationAbortRef.current = controller;

@@ -18,45 +18,17 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
     vi.restoreAllMocks();
   });
 
-  it("filters strictly to IN and MIN concepts and discards dosage-form groups", async () => {
+  it("combines NLM Clinical Tables prefix hits with RxNorm IN/MIN fallback and discards dosage-form groups", async () => {
     const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
       const url = String(input);
-      if (url.includes("/drugs.json")) {
+      if (url.includes("clinicaltables.nlm.nih.gov")) {
         return Promise.resolve(
-          jsonResponse({
-            drugGroup: {
-              conceptGroup: [
-                {
-                  tty: "IN",
-                  conceptProperties: [
-                    { rxcui: "11289", name: "warfarin", tty: "IN" },
-                  ],
-                },
-                {
-                  tty: "MIN",
-                  conceptProperties: [
-                    {
-                      rxcui: "197381",
-                      name: "amoxicillin / clavulanate",
-                      tty: "MIN",
-                    },
-                  ],
-                },
-                {
-                  tty: "SCD",
-                  conceptProperties: [
-                    { rxcui: "855332", name: "warfarin sodium 5 MG Oral Tablet", tty: "SCD" },
-                  ],
-                },
-                {
-                  tty: "DFG",
-                  conceptProperties: [
-                    { rxcui: "1156789", name: "Warfarin Oral Product", tty: "DFG" },
-                  ],
-                },
-              ],
-            },
-          })
+          jsonResponse([
+            1,
+            ["11289"],
+            null,
+            [["11289", "warfarin"]],
+          ])
         );
       }
 
@@ -67,6 +39,7 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
               candidate: [
                 { rxcui: "9991" },
                 { rxcui: "9992" },
+                { rxcui: "19711" },
               ],
             },
           })
@@ -76,7 +49,11 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
       if (url.includes("/rxcui/9991/properties.json")) {
         return Promise.resolve(
           jsonResponse({
-            properties: { rxcui: "9991", name: "warfarin 5 MG Tablet [Coumadin]", tty: "SBD" },
+            properties: {
+              rxcui: "9991",
+              name: "warfarin 5 MG Tablet [Coumadin]",
+              tty: "SBD",
+            },
           })
         );
       }
@@ -89,12 +66,27 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
         );
       }
 
+      if (url.includes("/rxcui/19711/properties.json")) {
+        return Promise.resolve(
+          jsonResponse({
+            properties: {
+              rxcui: "19711",
+              name: "amoxicillin / clavulanate",
+              tty: "MIN",
+            },
+          })
+        );
+      }
+
       return Promise.resolve(new Response(null, { status: 404 }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
     const results = await searchRxNormDrugs("warfarin");
 
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes("/drugs.json"))
+    ).toBe(false);
     expect(results.map((r) => r.termType)).toEqual(["IN", "IN", "MIN"]);
     expect(results.map((r) => r.normalizedName)).toEqual([
       "warfarin",
@@ -103,25 +95,16 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
     ]);
   });
 
-  it("caps /properties.json candidate lookups at 8 when primary IN/MIN hits are sparse", async () => {
+  it("caps /properties.json candidate lookups at 8 when Clinical Tables hits are sparse", async () => {
     const candidates = Array.from({ length: 15 }, (_, idx) => ({
       rxcui: String(1000 + idx),
     }));
 
     const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
       const url = String(input);
-      if (url.includes("/drugs.json")) {
+      if (url.includes("clinicaltables.nlm.nih.gov")) {
         return Promise.resolve(
-          jsonResponse({
-            drugGroup: {
-              conceptGroup: [
-                {
-                  tty: "IN",
-                  conceptProperties: [{ rxcui: "5640", name: "ibuprofen", tty: "IN" }],
-                },
-              ],
-            },
-          })
+          jsonResponse([1, ["5640"], null, [["5640", "ibuprofen"]]])
         );
       }
 
@@ -159,49 +142,44 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
     expect(results).toHaveLength(8);
   });
 
-  it("skips /properties.json follow-up pass when primary /drugs.json returns 6+ IN/MIN hits", async () => {
-    const primaryItems = Array.from({ length: 6 }, (_, idx) => ({
-      rxcui: String(2000 + idx),
-      name: `statin-${idx + 1}`,
-      tty: "IN",
-    }));
+  it("resolves prefix queries in a single Clinical Tables request and skips RxNorm fallback when 6+ hits return", async () => {
+    const ctRows: Array<[string, string]> = [
+      ["161", "acetaminophen"],
+      ["167", "acetazolamide"],
+      ["14997", "4-cresyl acetate"],
+      ["17609", "aluminum acetate"],
+      ["54987", "potassium acetate"],
+      ["56443", "sodium acetate"],
+    ];
 
     const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
       const url = String(input);
-      if (url.includes("/drugs.json")) {
+      if (url.includes("clinicaltables.nlm.nih.gov")) {
         return Promise.resolve(
-          jsonResponse({
-            drugGroup: {
-              conceptGroup: [{ tty: "IN", conceptProperties: primaryItems }],
-            },
-          })
+          jsonResponse([ctRows.length, ctRows.map(([c]) => c), null, ctRows])
         );
       }
-
-      if (url.includes("/approximateTerm.json")) {
-        return Promise.resolve(
-          jsonResponse({
-            approximateGroup: {
-              candidate: [{ rxcui: "9001" }, { rxcui: "9002" }],
-            },
-          })
-        );
-      }
-
       return Promise.resolve(new Response(null, { status: 404 }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const results = await searchRxNormDrugs("statin");
+    const meta = await searchRxNormDrugsWithMeta("aceta");
 
-    const propertiesCalls = fetchMock.mock.calls.filter(([url]) =>
-      String(url).includes("/properties.json")
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+      "clinicaltables.nlm.nih.gov/api/drug_ingredients/v3/search?terms=aceta&df=code,name&maxList=12"
     );
-    expect(propertiesCalls).toHaveLength(0);
-    expect(results).toHaveLength(6);
+    expect(meta.partialFailure).toBe(false);
+    expect(meta.suggestions).toHaveLength(6);
+    expect(meta.suggestions[0]).toMatchObject({
+      rxcui: "161",
+      name: "Acetaminophen",
+      normalizedName: "acetaminophen",
+      termType: "IN",
+    });
   });
 
-  it("propagates upstream HTTP errors and timeouts", async () => {
+  it("propagates upstream HTTP errors and timeouts when both primary and fallback fail", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(new Response(null, { status: 503 }))
@@ -217,23 +195,12 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
     await expect(searchRxNormDrugs("warfarin")).rejects.toThrow(/aborted/i);
   });
 
-  it("returns results when only one of /drugs.json or /approximateTerm.json fails", async () => {
+  it("returns results and sets partialFailure when Clinical Tables succeeds (<6 hits) and /approximateTerm.json fails", async () => {
     const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
       const url = String(input);
-      if (url.includes("/drugs.json")) {
+      if (url.includes("clinicaltables.nlm.nih.gov")) {
         return Promise.resolve(
-          jsonResponse({
-            drugGroup: {
-              conceptGroup: [
-                {
-                  tty: "IN",
-                  conceptProperties: [
-                    { rxcui: "11289", name: "warfarin", tty: "IN" },
-                  ],
-                },
-              ],
-            },
-          })
+          jsonResponse([1, ["11289"], null, [["11289", "warfarin"]]])
         );
       }
       if (url.includes("/approximateTerm.json")) {
@@ -243,30 +210,34 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const results = await searchRxNormDrugs("warfarin");
-    expect(results.map((r) => r.normalizedName)).toEqual(["warfarin"]);
+    const meta = await searchRxNormDrugsWithMeta("warfarin");
+    expect(meta.partialFailure).toBe(true);
+    expect(meta.suggestions.map((r) => r.normalizedName)).toEqual(["warfarin"]);
   });
 
-  it("reports partialFailure when only one RxNorm endpoint rejects", async () => {
+  it("falls back to RxNorm /approximateTerm.json with partialFailure when Clinical Tables rejects", async () => {
     const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
       const url = String(input);
-      if (url.includes("/drugs.json")) {
+      if (url.includes("clinicaltables.nlm.nih.gov")) {
+        return Promise.resolve(new Response(null, { status: 503 }));
+      }
+      if (url.includes("/approximateTerm.json")) {
         return Promise.resolve(
           jsonResponse({
-            drugGroup: {
-              conceptGroup: [
-                {
-                  tty: "IN",
-                  conceptProperties: [
-                    { rxcui: "11289", name: "warfarin", tty: "IN" },
-                  ],
-                },
-              ],
+            approximateGroup: {
+              candidate: [{ rxcui: "11289" }],
             },
           })
         );
       }
-      return Promise.resolve(new Response(null, { status: 503 }));
+      if (url.includes("/rxcui/11289/properties.json")) {
+        return Promise.resolve(
+          jsonResponse({
+            properties: { rxcui: "11289", name: "warfarin", tty: "IN" },
+          })
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -288,10 +259,8 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
   it("sets partialFailure when any /properties.json lookup fails or times out", async () => {
     const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
       const url = String(input);
-      if (url.includes("/drugs.json")) {
-        return Promise.resolve(
-          jsonResponse({ drugGroup: { conceptGroup: [] } })
-        );
+      if (url.includes("clinicaltables.nlm.nih.gov")) {
+        return Promise.resolve(jsonResponse([0, [], null, []]));
       }
       if (url.includes("/approximateTerm.json")) {
         return Promise.resolve(

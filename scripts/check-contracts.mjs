@@ -286,26 +286,31 @@ async function run() {
   let brDrugA = null;
   let brDrugB = null;
 
-  await runStep("Upstream RxNorm schema (no-store)", async () => {
+  await runStep("Upstream NLM Clinical Tables schema (no-store)", async () => {
     const { status, ok, data, url } = await fetchJson(
-      "https://rxnav.nlm.nih.gov/REST/drugs.json?name=warfarin"
+      "https://clinicaltables.nlm.nih.gov/api/drug_ingredients/v3/search?terms=aceta&df=code,name&maxList=12"
     );
     assert(
       ok && status === 200,
-      `RxNorm upstream: expected HTTP 200 from ${url}, got ${status}`
+      `Clinical Tables upstream: expected HTTP 200 from ${url}, got ${status}`
     );
-    const groups = data?.drugGroup?.conceptGroup;
     assert(
-      Array.isArray(groups) &&
-        groups.some(
-          (g) =>
-            typeof g?.tty === "string" &&
-            Array.isArray(g?.conceptProperties) &&
-            g.conceptProperties.length > 0
-        ),
-      "RxNorm upstream: missing expected drugGroup.conceptGroup entries"
+      Array.isArray(data) && Array.isArray(data[3]) && data[3].length > 0,
+      "Clinical Tables upstream: expected tuple response with non-empty [code, name] display rows"
     );
-    return `conceptGroups=${groups.length}`;
+    const hasAcetaminophen = data[3].some(
+      (row) =>
+        Array.isArray(row) &&
+        typeof row[0] === "string" &&
+        /^\d+$/.test(row[0]) &&
+        typeof row[1] === "string" &&
+        /acetaminophen/i.test(row[1])
+    );
+    assert(
+      hasAcetaminophen,
+      'Clinical Tables upstream: expected prefix "aceta" to return Acetaminophen with a numeric RxCUI'
+    );
+    return `rows=${data[3].length}`;
   });
 
   await runStep("Upstream RxNorm /approximateTerm schema (no-store)", async () => {
@@ -326,6 +331,26 @@ async function run() {
       "RxNorm /approximateTerm upstream: missing expected approximateGroup.candidate entries"
     );
     return `candidates=${candidates.length}`;
+  });
+
+  await runStep("Upstream RxNorm /rxcui/{id}/properties schema (no-store)", async () => {
+    const { status, ok, data, url } = await fetchJson(
+      "https://rxnav.nlm.nih.gov/REST/rxcui/11289/properties.json"
+    );
+    assert(
+      ok && status === 200,
+      `RxNorm /properties upstream: expected HTTP 200 from ${url}, got ${status}`
+    );
+    const props = data?.properties;
+    assert(
+      props &&
+        props.rxcui === "11289" &&
+        typeof props.name === "string" &&
+        props.name.trim().length > 0 &&
+        props.tty === "IN",
+      "RxNorm /properties upstream: missing expected properties.{rxcui,name,tty=IN} for warfarin (11289)"
+    );
+    return `rxcui=${props.rxcui}, name=${props.name}, tty=${props.tty}`;
   });
 
   await runStep("Upstream openFDA schema (no-store)", async () => {

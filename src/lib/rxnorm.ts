@@ -1,10 +1,14 @@
 import type { DrugSuggestion } from "./types";
 
 const RXNORM_BASE_URL = "https://rxnav.nlm.nih.gov/REST";
+const CLINICAL_TABLES_BASE_URL =
+  "https://clinicaltables.nlm.nih.gov/api/drug_ingredients/v3/search";
 const CACHE_TTL_SECONDS = 86400 * 7;
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_PROPERTIES_LOOKUPS = 8;
 const SUFFICIENT_PRIMARY_HITS = 6;
+const CLINICAL_TABLES_MAX_LIST = 12;
+const MAX_SUGGESTIONS = 8;
 
 /**
  * Only accept pure active ingredients (IN) and multi-ingredient combinations (MIN).
@@ -12,24 +16,12 @@ const SUFFICIENT_PRIMARY_HITS = 6;
  */
 const ALLOWED_TTY = new Set(["IN", "MIN"]);
 
-interface RxNormConceptProperty {
-  rxcui?: string;
-  name?: string;
-  synonym?: string;
-  tty?: string;
-}
-
-interface RxNormConceptGroup {
-  tty?: string;
-  conceptProperties?: RxNormConceptProperty[];
-}
-
-interface RxNormDrugsResponse {
-  drugGroup?: {
-    name?: string | null;
-    conceptGroup?: RxNormConceptGroup[];
-  };
-}
+type ClinicalTablesResponse = [
+  number?,
+  string[]?,
+  unknown?,
+  Array<[string?, string?] | unknown>?
+];
 
 interface RxNormApproximateCandidate {
   rxcui?: string;
@@ -177,8 +169,9 @@ async function resolveRxcuiProperties(
 }
 
 /**
- * Searches RxNorm and also reports whether either upstream endpoint failed
- * so HTTP routes can avoid long-TTL edge caching on partial/empty responses.
+ * Searches NLM Clinical Tables (primary prefix autocomplete for RxNorm active ingredients)
+ * with RxNorm `/approximateTerm.json` + `/properties.json` fallback when primary hits are sparse.
+ * Reports `partialFailure` so HTTP routes can avoid long-TTL edge caching on degraded responses.
  */
 export async function searchRxNormDrugsWithMeta(query: string): Promise<{
   suggestions: DrugSuggestion[];
@@ -189,34 +182,18 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
     return { suggestions: [], partialFailure: false };
   }
 
-  const drugsUrl = `${RXNORM_BASE_URL}/drugs.json?name=${encodeURIComponent(normalizedQuery)}`;
-  const approxUrl = `${RXNORM_BASE_URL}/approximateTerm.json?term=${encodeURIComponent(
+  const clinicalTablesUrl = `${CLINICAL_TABLES_BASE_URL}?terms=${encodeURIComponent(
     normalizedQuery
-  )}&maxEntries=25`;
-
-  // Query both RxNorm endpoints in parallel (cached 7d via Next.js fetch cache)
-  const [drugsOutcome, approxOutcome] = await Promise.allSettled([
-    fetchRxNormJson<RxNormDrugsResponse>(drugsUrl),
-    fetchRxNormJson<RxNormApproximateResponse>(approxUrl),
-  ]);
-
-  if (drugsOutcome.status === "rejected" && approxOutcome.status === "rejected") {
-    throw drugsOutcome.reason;
-  }
-
-  let partialFailure =
-    drugsOutcome.status === "rejected" || approxOutcome.status === "rejected";
-
-  const drugsData =
-    drugsOutcome.status === "fulfilled" ? drugsOutcome.value : null;
-  const approxData =
-    approxOutcome.status === "fulfilled" ? approxOutcome.value : null;
+  )}&df=code,name&maxList=${CLINICAL_TABLES_MAX_LIST}`;
 
   const seenNormalized = new Set<string>();
+  const seenRxcuis = new Set<string>();
   const collected: DrugSuggestion[] = [];
 
   const addIfAllowed = (rxcui: string, rawName: string, tty?: string) => {
     if (!tty || !ALLOWED_TTY.has(tty)) return;
+    const trimmedRxcui = rxcui.trim();
+    if (!/^\d+$/.test(trimmedRxcui)) return;
 
     const cleanName = normalizeDrugName(rawName);
     if (!cleanName || cleanName.length < 2) return;
@@ -224,10 +201,11 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
     const dedupeKey = cleanName.toLowerCase();
     if (seenNormalized.has(dedupeKey)) return;
     seenNormalized.add(dedupeKey);
+    seenRxcuis.add(trimmedRxcui);
 
     const displayName = toTitleCase(cleanName);
     collected.push({
-      rxcui,
+      rxcui: trimmedRxcui,
       name: displayName,
       normalizedName: dedupeKey,
       displayLabel: displayName,
@@ -235,40 +213,67 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
     });
   };
 
-  // 1. Parse /REST/drugs.json strictly filtering conceptGroup.tty to IN / MIN
-  const conceptGroups = drugsData?.drugGroup?.conceptGroup ?? [];
-  for (const group of conceptGroups) {
-    if (!group.tty || !ALLOWED_TTY.has(group.tty)) continue;
-    for (const item of group.conceptProperties ?? []) {
-      if (!item.rxcui || !item.name) continue;
-      addIfAllowed(item.rxcui, item.name, item.tty ?? group.tty);
+  let partialFailure = false;
+  let primaryError: unknown = null;
+
+  // 1. Primary single-request prefix autocomplete via NLM Clinical Tables Drug Ingredients API
+  try {
+    const ctData = await fetchRxNormJson<ClinicalTablesResponse>(
+      clinicalTablesUrl
+    );
+    const rows = Array.isArray(ctData?.[3]) ? ctData[3] : [];
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length < 2) continue;
+      const code = typeof row[0] === "string" ? row[0] : "";
+      const name = typeof row[1] === "string" ? row[1] : "";
+      if (!code || !name) continue;
+      addIfAllowed(code, name, "IN");
     }
+  } catch (err) {
+    primaryError = err;
+    partialFailure = true;
   }
 
-  // 2. Resolve unique RxCUIs from /REST/approximateTerm.json and keep ONLY tty IN / MIN
-  // Skip follow-up /properties.json fan-out when primary /drugs.json already returns strong IN/MIN hits.
+  // 2. Fallback to RxNorm /approximateTerm.json + /properties.json when Clinical Tables returns < 6 hits
+  // (covers typos, multi-ingredient MIN combos, and brand/synonym lookups).
   if (collected.length < SUFFICIENT_PRIMARY_HITS) {
-    const uniqueCandidateRxcuis: string[] = [];
-    const seenRxcuis = new Set<string>();
+    const approxUrl = `${RXNORM_BASE_URL}/approximateTerm.json?term=${encodeURIComponent(
+      normalizedQuery
+    )}&maxEntries=25`;
 
-    for (const cand of approxData?.approximateGroup?.candidate ?? []) {
-      if (!cand.rxcui || seenRxcuis.has(cand.rxcui)) continue;
-      seenRxcuis.add(cand.rxcui);
-      uniqueCandidateRxcuis.push(cand.rxcui);
-      if (uniqueCandidateRxcuis.length >= MAX_PROPERTIES_LOOKUPS) break;
+    let approxData: RxNormApproximateResponse | null = null;
+    try {
+      approxData = await fetchRxNormJson<RxNormApproximateResponse>(approxUrl);
+    } catch (err) {
+      if (primaryError !== null) {
+        throw primaryError;
+      }
+      void err;
+      partialFailure = true;
     }
 
-    if (uniqueCandidateRxcuis.length > 0) {
-      const resolvedList = await Promise.all(
-        uniqueCandidateRxcuis.map((rxcui) => resolveRxcuiProperties(rxcui))
-      );
+    if (approxData) {
+      const uniqueCandidateRxcuis: string[] = [];
 
-      for (const item of resolvedList) {
-        if (item.failed) {
-          partialFailure = true;
+      for (const cand of approxData.approximateGroup?.candidate ?? []) {
+        if (!cand.rxcui || seenRxcuis.has(cand.rxcui)) continue;
+        seenRxcuis.add(cand.rxcui);
+        uniqueCandidateRxcuis.push(cand.rxcui);
+        if (uniqueCandidateRxcuis.length >= MAX_PROPERTIES_LOOKUPS) break;
+      }
+
+      if (uniqueCandidateRxcuis.length > 0) {
+        const resolvedList = await Promise.all(
+          uniqueCandidateRxcuis.map((rxcui) => resolveRxcuiProperties(rxcui))
+        );
+
+        for (const item of resolvedList) {
+          if (item.failed) {
+            partialFailure = true;
+          }
+          if (!item.props) continue;
+          addIfAllowed(item.props.rxcui, item.props.name, item.props.tty);
         }
-        if (!item.props) continue;
-        addIfAllowed(item.props.rxcui, item.props.name, item.props.tty);
       }
     }
   }
@@ -296,13 +301,13 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
   });
 
   return {
-    suggestions: collected.slice(0, 8),
+    suggestions: collected.slice(0, MAX_SUGGESTIONS),
     partialFailure,
   };
 }
 
 /**
- * Searches RxNorm using `/REST/drugs.json` and `/REST/approximateTerm.json`,
+ * Searches NLM Clinical Tables Drug Ingredients API with RxNorm `/approximateTerm.json` fallback,
  * strictly filtering results to active ingredients (`IN`) and multi-ingredient
  * combinations (`MIN`), discarding dosage-form groups (`DFG`, `SCD`, `SBD`, `GPCK`, `BPCK`, etc.).
  */

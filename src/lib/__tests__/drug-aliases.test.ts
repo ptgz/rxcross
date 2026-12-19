@@ -30,10 +30,13 @@ describe("drug-aliases", () => {
       expect(translateDrugName("dipyrone sodium", "br")).toBe("dipirona");
     });
 
-    it("strips Portuguese leading salt prefixes during BR -> US resolution", () => {
+    it("strips Portuguese leading salt prefixes and synced salt suffixes during BR -> US resolution", () => {
       expect(translateDrugName("Cloridrato de Fluoxetina", "us")).toBe("fluoxetine");
       expect(translateDrugName("Maleato de Enalapril", "us")).toBe("enalapril");
       expect(translateDrugName("Besilato de Anlodipino", "us")).toBe("anlodipino");
+      expect(translateDrugName("Diclofenaco de Potássio", "us")).toBe("diclofenac");
+      expect(translateDrugName("Esomeprazol Magnésico", "us")).toBe("esomeprazole");
+      expect(translateDrugName("Valproato de Sódio", "us")).toBe("valproate");
       expect(getDrugSearchCandidates("Cloridrato de Fluoxetina", "us")[0]).toBe(
         "fluoxetine"
       );

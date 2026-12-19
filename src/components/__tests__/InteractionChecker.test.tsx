@@ -253,4 +253,42 @@ describe("InteractionChecker", () => {
     expect(alert.textContent).toBe(translations.us.checker.networkError);
     expect(screen.queryByRole("status")).toBeNull();
   });
+
+  it("hydrates a single-drug ?drugs= URL into a selected chip without auto-running POST /api/check", async () => {
+    window.history.replaceState(null, "", "/?region=us&drugs=warfarin");
+
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input) => {
+        const url = String(input);
+        if (url.startsWith("/api/drugs?")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              suggestions: [
+                {
+                  rxcui: "11289",
+                  name: "Warfarin",
+                  normalizedName: "warfarin",
+                  displayLabel: "Warfarin",
+                },
+              ],
+            }),
+          } as Response);
+        }
+        return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+      });
+
+    await act(async () => {
+      render(<InteractionChecker region="us" />);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("Warfarin")).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url) === "/api/check")
+    ).toBe(false);
+    expect(screen.queryByText("Cross-reference dossier")).toBeNull();
+  });
 });

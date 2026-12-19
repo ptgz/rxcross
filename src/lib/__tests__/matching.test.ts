@@ -1000,5 +1000,127 @@ describe("matching engine", () => {
       expect(deduped[0].excerpt).toBe(actionableExcerpt);
       expect(deduped[0].additionalMentions).toBe(1);
     });
+
+    it("suppresses passive/copula CYP negations in EN and PT-BR, guards combination-worded angioedema, strips BR prepositional salts, and aligns summary tier counts", () => {
+      // 1. Passive/copula CYP negation in EN & PT-BR
+      const pravastatin = makeDrug("Pravastatin");
+      const clarithromycin = makeDrug("Clarithromycin");
+      const rosuvastatin = makeDrug("Rosuvastatin");
+      const clarCypLabel = makeLabel(clarithromycin, {
+        drug_interactions: ["Clarithromycin is a potent CYP3A4 inhibitor."],
+      });
+
+      expect(
+        findSharedRiskMatches(
+          pravastatin,
+          makeLabel(pravastatin, {
+            drug_interactions: [
+              "Pravastatin is not metabolized by cytochrome P450 3A4.",
+            ],
+          }),
+          clarithromycin,
+          clarCypLabel,
+          [],
+          "us"
+        ).some((m) => m.riskId === "cyp3a4_overlap")
+      ).toBe(false);
+
+      expect(
+        findSharedRiskMatches(
+          rosuvastatin,
+          makeLabel(rosuvastatin, {
+            drug_interactions: [
+              "Rosuvastatin is not a substrate for CYP3A4 and is not a CYP3A4 inhibitor.",
+            ],
+          }),
+          clarithromycin,
+          clarCypLabel,
+          [],
+          "us"
+        ).some((m) => m.riskId === "cyp3a4_overlap")
+      ).toBe(false);
+
+      const clarPtLabel = makeLabel(clarithromycin, {
+        drug_interactions: ["Claritromicina é um potente inibidor da CYP3A4."],
+      });
+      expect(
+        findSharedRiskMatches(
+          pravastatin,
+          makeLabel(pravastatin, {
+            drug_interactions: [
+              "Pravastatina não é metabolizada pelo citocromo P450 3A4 e não é um inibidor da CYP3A4.",
+            ],
+          }),
+          clarithromycin,
+          clarPtLabel,
+          [],
+          "br"
+        ).some((m) => m.riskId === "cyp3a4_overlap")
+      ).toBe(false);
+
+      // 2. Expanded concomitant guard keeps combination-worded angioedema as active interaction
+      expect(
+        hasCrossSensitivityCue(
+          "Increased risk of angioedema in patients taking an ACE inhibitor with everolimus."
+        )
+      ).toBe(false);
+      expect(
+        hasCrossSensitivityCue(
+          "Pacientes em combinação com sacubitril apresentam risco aumentado de angioedema."
+        )
+      ).toBe(false);
+
+      // 3. BR prepositional salt suffixes ("de Sódio", "de Potássio") strip to root drug
+      const valproato = makeDrug("Valproato de Sódio", {
+        rxcui: "",
+        slug: "valproato-de-sodio",
+        normalizedName: "valproato de sódio",
+      });
+      const lamotrigina = makeDrug("Lamotrigina", {
+        rxcui: "",
+        slug: "lamotrigina",
+        normalizedName: "lamotrigina",
+      });
+      const valpReport = buildInteractionReport(
+        [valproato, lamotrigina],
+        [
+          makeLabel(valproato),
+          makeLabel(lamotrigina, {
+            drug_interactions: [
+              "O valproato inibe a glicuronidação da lamotrigina e aumenta o risco de reações cutâneas graves.",
+            ],
+          }),
+        ],
+        "br"
+      );
+      expect(valpReport.pairs[0].matchType).toBe("direct");
+      expect(valpReport.pairs[0].matches[0]?.primaryMatchedTerm.toLowerCase()).toBe(
+        "valproato"
+      );
+
+      // 4. summary.sharedRiskPairs counts pairs with shared_risk matches even when direct/class hits also exist
+      const simvastatin = makeDrug("Simvastatin");
+      const comboReport = buildInteractionReport(
+        [simvastatin, clarithromycin],
+        [
+          makeLabel(simvastatin, {
+            drug_interactions: [
+              "Concomitant clarithromycin is contraindicated due to myopathy.",
+            ],
+            warnings: ["Severe hepatotoxicity has been reported."],
+          }),
+          makeLabel(clarithromycin, {
+            warnings: ["Hepatotoxicity and liver injury have been reported."],
+          }),
+        ],
+        "us"
+      );
+      expect(comboReport.pairs[0].matchType).toBe("direct");
+      expect(
+        comboReport.pairs[0].matches.some((m) => m.matchType === "shared_risk")
+      ).toBe(true);
+      expect(comboReport.summary.directMentionPairs).toBe(1);
+      expect(comboReport.summary.sharedRiskPairs).toBe(1);
+    });
   });
 });

@@ -1474,5 +1474,46 @@ describe("matching engine", () => {
         "gastrointestinal bleeding"
       );
     });
+
+    it("does not cross-reference two entries resolving to the same canonical slug/label", () => {
+      const sertralina = makeDrug("Sertralina", {
+        rxcui: "",
+        slug: "sertralina",
+        normalizedName: "sertralina",
+      });
+      const sertralinaHcl = makeDrug("Cloridrato De Sertralina", {
+        rxcui: "",
+        slug: "cloridrato-de-sertralina",
+        normalizedName: "cloridrato de sertralina",
+      });
+
+      const sharedSections = {
+        drug_interactions: [
+          "A coadministração de sertralina com outros agentes serotoninérgicos aumenta o risco de síndrome serotoninérgica.",
+        ],
+      };
+
+      const report = buildInteractionReport(
+        [sertralina, sertralinaHcl],
+        [
+          makeLabel(sertralina, sharedSections, {
+            slug: "cloridrato-de-sertralina",
+            setId: "cloridrato-de-sertralina",
+            genericNames: ["Cloridrato de Sertralina"],
+          }),
+          makeLabel(sertralinaHcl, sharedSections, {
+            slug: "cloridrato-de-sertralina",
+            setId: "cloridrato-de-sertralina",
+            genericNames: ["Cloridrato de Sertralina"],
+          }),
+        ],
+        "br"
+      );
+
+      expect(report.pairs).toHaveLength(0);
+      expect(report.summary.totalPairs).toBe(0);
+      expect(report.summary.pairsWithMentions).toBe(0);
+      expect(report.summary.directMentionPairs).toBe(0);
+    });
   });
 });

@@ -422,4 +422,64 @@ describe("InteractionChecker", () => {
     fireEvent.click(screen.getByRole("option", { name: /Aspirin/i }));
     expect(window.location.search).toBe("?region=us&drugs=warfarin,aspirin");
   });
+
+  it("deduplicates Sertralina and Cloridrato De Sertralina in BR mode", async () => {
+    vi.useFakeTimers();
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("q=sertralina&")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            suggestions: [
+              {
+                rxcui: "",
+                slug: "sertralina",
+                name: "Sertralina",
+                normalizedName: "sertralina",
+                displayLabel: "Sertralina",
+              },
+              {
+                rxcui: "",
+                slug: "cloridrato-de-sertralina",
+                name: "Cloridrato De Sertralina",
+                normalizedName: "cloridrato de sertralina",
+                displayLabel: "Cloridrato De Sertralina",
+              },
+            ],
+          }),
+        } as Response);
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    render(<InteractionChecker region="br" />);
+
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "sertralina" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    fireEvent.click(screen.getByRole("option", { name: /^Sertralina\b/i }));
+
+    fireEvent.change(input, { target: { value: "sertralina" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    fireEvent.click(
+      screen.getByRole("option", { name: /Cloridrato De Sertralina/i })
+    );
+
+    expect(screen.getByText("(1/8)")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /Remover Sertralina/i })
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", {
+        name: /Remover Cloridrato De Sertralina/i,
+      })
+    ).toBeNull();
+  });
 });

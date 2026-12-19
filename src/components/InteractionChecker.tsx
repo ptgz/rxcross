@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { translations } from "@/lib/i18n";
+import { stripPortugueseSalt, stripSaltSuffix } from "@/lib/salt-stripping";
 import {
   isSameSelectedDrug,
   MAX_SHARE_DRUGS,
@@ -19,6 +20,16 @@ import { DrugSearchInput } from "./DrugSearchInput";
 import { ResultsDossier } from "./ResultsDossier";
 
 const MAX_DRUGS = MAX_SHARE_DRUGS;
+
+function normalizeActiveForDedupe(
+  drug: Pick<SelectedDrug, "normalizedName" | "name">,
+  region: Region
+): string {
+  const raw = (drug.normalizedName || drug.name).trim();
+  const stripped =
+    region === "br" ? stripPortugueseSalt(raw) : stripSaltSuffix(raw);
+  return stripped.replace(/\s+/g, " ").trim().toLowerCase();
+}
 
 interface ClinicalExample {
   id: string;
@@ -193,7 +204,17 @@ export function InteractionChecker({
       const nextDrugs = [...selectedDrugs];
       for (const drug of drugsToAdd) {
         if (nextDrugs.length >= MAX_DRUGS) break;
-        if (nextDrugs.some((d) => isSameSelectedDrug(d, drug))) continue;
+        const candidateActive = normalizeActiveForDedupe(drug, region);
+        if (
+          nextDrugs.some(
+            (d) =>
+              isSameSelectedDrug(d, drug) ||
+              (candidateActive.length > 0 &&
+                normalizeActiveForDedupe(d, region) === candidateActive)
+          )
+        ) {
+          continue;
+        }
         nextDrugs.push(drug);
       }
       if (nextDrugs.length !== selectedDrugs.length) {

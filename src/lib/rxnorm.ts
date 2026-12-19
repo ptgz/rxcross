@@ -1,5 +1,12 @@
 import { unstable_cache } from "next/cache";
+import {
+  BARE_MINERAL_BASES,
+  isBareMineralSaltOf,
+  stripSaltSuffix,
+} from "./salt-stripping";
 import type { DrugSuggestion } from "./types";
+
+export { BARE_MINERAL_BASES, isBareMineralSaltOf, stripSaltSuffix };
 
 const RXNORM_BASE_URL = "https://rxnav.nlm.nih.gov/REST";
 const CLINICAL_TABLES_BASE_URL =
@@ -45,64 +52,6 @@ interface RxNormPropertiesResponse {
   };
 }
 
-const SALT_SUFFIXES = [
-  "sodium",
-  "potassium",
-  "hydrochloride",
-  "hcl",
-  "calcium",
-  "mesylate",
-  "tartrate",
-  "succinate",
-  "sulfate",
-  "maleate",
-  "besylate",
-  "citrate",
-  "phosphate",
-  "acetate",
-  "chloride",
-  "fumarate",
-  "malate",
-  "nitrate",
-  "bromide",
-  "gluconate",
-  "lactate",
-  "monohydrate",
-  "dihydrate",
-  "trihydrate",
-  "anhydrous",
-  "disodium",
-  "tromethamine",
-  "meglumine",
-  "olamine",
-  "pamoate",
-  "oxalate",
-  "bisulfate",
-  "bitartrate",
-  "hydrobromide",
-  "magnesium",
-  "carbonate",
-  "bicarbonate",
-  "oxide",
-  "hydroxide",
-  "hyclate",
-  "cilexetil",
-  "medoxomil",
-  "erbumine",
-  "etexilate",
-  "tosylate",
-  "dihydrochloride",
-  "propionate",
-  "furoate",
-  "dipropionate",
-  "axetil",
-  "proxetil",
-  "mofetil",
-  "benzoate",
-  "valerate",
-  "hemihydrate",
-];
-
 /**
  * Normalizes a drug/ingredient name by collapsing whitespace and stripping any
  * accidental dosage or bracketed brand suffixes.
@@ -123,59 +72,6 @@ export function normalizeDrugName(rawName: string): string {
   cleaned = cleaned.replace(/\s+/g, " ").trim();
 
   return cleaned;
-}
-
-export const BARE_MINERAL_BASES = new Set([
-  "sodium",
-  "potassium",
-  "calcium",
-  "magnesium",
-  "aluminum",
-  "aluminium",
-  "ferrous",
-  "ferric",
-  "iron",
-  "zinc",
-]);
-
-/**
- * Removes common pharmaceutical salt forms to improve openFDA matching
- * (e.g., "warfarin sodium" -> "warfarin"), while refusing to collapse
- * inorganic/mineral salts down to bare counterion elements (e.g.,
- * "calcium carbonate" stays "calcium carbonate", whereas "lithium carbonate"
- * still strips to "lithium").
- */
-export function stripSaltSuffix(name: string): string {
-  const trimmed = name.trim().toLowerCase();
-  const words = trimmed.split(/\s+/).filter(Boolean);
-  if (words.length <= 1) return trimmed;
-
-  while (words.length > 1 && SALT_SUFFIXES.includes(words[words.length - 1])) {
-    const candidate = words.slice(0, -1).join(" ");
-    if (BARE_MINERAL_BASES.has(candidate)) {
-      break;
-    }
-    words.pop();
-  }
-  return words.join(" ");
-}
-
-/**
- * Returns true when `candidate` is an inorganic salt whose leading element is `bareBase`
- * followed exclusively by recognized salt suffixes (e.g., "potassium chloride" for "potassium"),
- * preventing organic drug salts like "losartan potassium" from matching bare "potassium".
- */
-export function isBareMineralSaltOf(
-  candidate: string,
-  bareBase: string
-): boolean {
-  const normalizedBase = bareBase.trim().toLowerCase();
-  if (!BARE_MINERAL_BASES.has(normalizedBase)) return false;
-
-  const words = candidate.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length < 2 || words[0] !== normalizedBase) return false;
-
-  return words.slice(1).every((word) => SALT_SUFFIXES.includes(word));
 }
 
 export function toTitleCase(text: string): string {

@@ -3,7 +3,14 @@ import {
   identifyCuratedPharmClasses,
   type CuratedPharmClassId,
 } from "./pharm-classes";
-import { stripSaltSuffix } from "./rxnorm";
+import {
+  BARE_PT_MINERAL_BASES,
+  PT_SALT_PREFIXES,
+  stripPortugueseSalt,
+  stripSaltSuffix,
+} from "./salt-stripping";
+
+export { BARE_PT_MINERAL_BASES, PT_SALT_PREFIXES, stripPortugueseSalt };
 import {
   getSharedRiskLabel,
   getSharedRiskPatterns,
@@ -562,151 +569,6 @@ export function isLocallyNegated(
 }
 
 const MAX_FULL_SECTION_CHARS = 12000;
-
-export const PT_SALT_PREFIXES = [
-  "cloridrato de ",
-  "oxalato de ",
-  "maleato de ",
-  "sulfato de ",
-  "bissulfato de ",
-  "hidrogenossulfato de ",
-  "mesilato de ",
-  "besilato de ",
-  "tartarato de ",
-  "hemitartarato de ",
-  "succinato de ",
-  "fosfato de ",
-  "acetato de ",
-  "fumarato de ",
-  "hemifumarato de ",
-  "bromidrato de ",
-  "citrato de ",
-  "nitrato de ",
-  "gluconato de ",
-  "lactato de ",
-  "carbonato de ",
-  "dicloridrato de ",
-];
-
-const PT_SALT_SUFFIXES = new Set([
-  "sodica",
-  "sodico",
-  "potassica",
-  "potassico",
-  "calcica",
-  "calcico",
-  "magnesica",
-  "magnesico",
-  "monoidratada",
-  "monoidratado",
-  "di-hidratada",
-  "di-hidratado",
-  "diidratada",
-  "diidratado",
-  "tri-hidratada",
-  "tri-hidratado",
-  "anidra",
-  "anidro",
-  "dissodica",
-  "dissodico",
-  "hemidratada",
-  "hemidratado",
-  "hidrogenossulfato",
-  "meglumina",
-  "trometamol",
-]);
-
-export const BARE_PT_MINERAL_BASES = new Set([
-  "sodio",
-  "potassio",
-  "calcio",
-  "magnesio",
-  "aluminio",
-  "ferro",
-  "ferroso",
-  "ferrico",
-  "zinco",
-]);
-
-const PT_INORGANIC_ANIONS = new Set([
-  "cloreto",
-  "bicarbonato",
-  "carbonato",
-  "hidroxido",
-  "oxido",
-  "sulfato",
-  "bissulfato",
-  "hidrogenossulfato",
-  "fosfato",
-  "citrato",
-  "gluconato",
-  "acetato",
-  "lactato",
-  "nitrato",
-  "brometo",
-  "iodeto",
-  "fluoreto",
-  "fumarato",
-  "hemifumarato",
-  "maleato",
-  "tartarato",
-  "hemitartarato",
-  "succinato",
-  "mesilato",
-  "besilato",
-  "oxalato",
-  "cloridrato",
-  "dicloridrato",
-  "bromidrato",
-]);
-
-const PT_PREPOSITIONAL_SALT_SUFFIX_RE =
-  /\s+de\s+(?:sodio|potassio|calcio|magnesio)$/;
-
-export function stripPortugueseSalt(value: string): string {
-  const original = foldDiacritics(value)
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
-  let folded = original;
-  let preservedInorganicSalt = false;
-
-  for (const prefix of PT_SALT_PREFIXES) {
-    if (folded.startsWith(prefix)) {
-      const remainder = folded.slice(prefix.length).trim();
-      if (remainder && BARE_PT_MINERAL_BASES.has(remainder)) {
-        preservedInorganicSalt = true;
-      } else if (remainder) {
-        folded = remainder;
-      }
-      break;
-    }
-  }
-
-  const words = folded.split(/\s+/).filter(Boolean);
-  while (words.length > 1 && PT_SALT_SUFFIXES.has(words[words.length - 1])) {
-    const candidate = words.slice(0, -1).join(" ");
-    if (BARE_PT_MINERAL_BASES.has(candidate)) {
-      break;
-    }
-    words.pop();
-  }
-
-  let stripped = words.join(" ");
-  if (!preservedInorganicSalt && PT_PREPOSITIONAL_SALT_SUFFIX_RE.test(stripped)) {
-    const candidate = stripped
-      .replace(PT_PREPOSITIONAL_SALT_SUFFIX_RE, "")
-      .trim();
-    if (
-      candidate &&
-      !BARE_PT_MINERAL_BASES.has(candidate) &&
-      !PT_INORGANIC_ANIONS.has(candidate)
-    ) {
-      stripped = candidate;
-    }
-  }
-  return stripped;
-}
 
 function capSectionText(text: string, maxChars = MAX_FULL_SECTION_CHARS): string {
   const trimmed = text.trim();
@@ -1317,6 +1179,19 @@ export function findTherapeuticDuplicationMatches(
   return duplicationMatches;
 }
 
+function isSameCanonicalLabel(
+  labelA: DrugLabelRecord,
+  labelB: DrugLabelRecord
+): boolean {
+  if (!labelA.found || !labelB.found) return false;
+  const slugA = labelA.slug?.trim().toLowerCase();
+  const slugB = labelB.slug?.trim().toLowerCase();
+  if (slugA && slugB && slugA === slugB) return true;
+  const setIdA = labelA.setId?.trim().toLowerCase();
+  const setIdB = labelB.setId?.trim().toLowerCase();
+  return Boolean(setIdA && setIdB && setIdA === setIdB);
+}
+
 export function buildInteractionReport(
   drugs: SelectedDrug[],
   labels: DrugLabelRecord[],
@@ -1390,6 +1265,10 @@ export function buildInteractionReport(
       const drugB = drugs[j];
       const labelA = labels[i];
       const labelB = labels[j];
+
+      if (isSameCanonicalLabel(labelA, labelB)) {
+        continue;
+      }
 
       const matchesAtoB = findDirectionalMatches(
         drugA,

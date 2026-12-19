@@ -49,6 +49,24 @@ export function slugifyPortuguese(value: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+export function stripPrescriPresentationSuffix(slug: string): string | null {
+  const normalized = slug.trim().toLowerCase();
+  if (!normalized) return null;
+
+  const withoutDosage = normalized.replace(
+    /-\d+-?(?:mg|mcg|g|ml|ui|l)(?:-.*)?$/,
+    ""
+  );
+  const stripped = (
+    withoutDosage !== normalized
+      ? withoutDosage
+      : normalized.replace(/-\d+$/, "")
+  ).replace(/-+$/, "");
+
+  if (!stripped || stripped === normalized) return null;
+  return stripped;
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return value as Record<string, unknown>;
@@ -892,35 +910,72 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
     return Math.min(FETCH_TIMEOUT_MS, remainingMs);
   };
 
+  const tryFetchBula = async (
+    slug: string
+  ): Promise<
+    | {
+        ok: true;
+        slug: string;
+        parsed: NonNullable<typeof parsedBula>;
+      }
+    | { ok: false; earlyReturn?: DrugLabelRecord }
+  > => {
+    const candidates = [slug];
+    const strippedSlug = stripPrescriPresentationSuffix(slug);
+    if (strippedSlug) candidates.push(strippedSlug);
+
+    for (const candidateSlug of candidates) {
+      if (triedSlugs.has(candidateSlug)) continue;
+      const timeoutMs = getRemainingTimeoutMs();
+      if (timeoutMs === null) {
+        return {
+          ok: false,
+          earlyReturn: emptyLabelRecord(
+            drug,
+            "UPSTREAM_ERROR",
+            `Tempo esgotado ao consultar a API ANVISA (Prescri) para ${drug.name}.`
+          ),
+        };
+      }
+
+      triedSlugs.add(candidateSlug);
+      const result = await requestBulaBySlug(candidateSlug, apiKey, timeoutMs);
+      lastStatus = result.status;
+
+      if (result.status === 429) {
+        return {
+          ok: false,
+          earlyReturn: emptyLabelRecord(
+            drug,
+            "RATE_LIMITED",
+            "Limite temporário de requisições da API ANVISA (Prescri) atingido. Tente novamente em instantes."
+          ),
+        };
+      }
+
+      if (result.data) {
+        const parsed = extractClinicalBula(result.data);
+        if (parsed) {
+          return { ok: true, slug: candidateSlug, parsed };
+        }
+      }
+
+      if (result.status !== 404) {
+        break;
+      }
+    }
+
+    return { ok: false };
+  };
+
   try {
     if (resolvedSlug) {
-      const initialTimeoutMs = getRemainingTimeoutMs();
-      if (initialTimeoutMs === null) {
-        return emptyLabelRecord(
-          drug,
-          "UPSTREAM_ERROR",
-          `Tempo esgotado ao consultar a API ANVISA (Prescri) para ${drug.name}.`
-        );
-      }
-
-      triedSlugs.add(resolvedSlug);
-      const initial = await requestBulaBySlug(
-        resolvedSlug,
-        apiKey,
-        initialTimeoutMs
-      );
-      lastStatus = initial.status;
-
-      if (initial.status === 429) {
-        return emptyLabelRecord(
-          drug,
-          "RATE_LIMITED",
-          "Limite temporário de requisições da API ANVISA (Prescri) atingido. Tente novamente em instantes."
-        );
-      }
-
-      if (initial.data) {
-        parsedBula = extractClinicalBula(initial.data);
+      const initial = await tryFetchBula(resolvedSlug);
+      if (initial.ok) {
+        resolvedSlug = initial.slug;
+        parsedBula = initial.parsed;
+      } else if (initial.earlyReturn) {
+        return initial.earlyReturn;
       }
     }
 
@@ -962,38 +1017,17 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
         const fallbackSlug = matchedCandidate?.slug?.trim().toLowerCase();
         if (!fallbackSlug) continue;
 
-        const retryTimeoutMs = getRemainingTimeoutMs();
-        if (retryTimeoutMs === null) {
-          return emptyLabelRecord(
-            drug,
-            "UPSTREAM_ERROR",
-            `Tempo esgotado ao consultar a API ANVISA (Prescri) para ${drug.name}.`
-          );
+        const retry = await tryFetchBula(fallbackSlug);
+        if (retry.ok) {
+          resolvedSlug = retry.slug;
+          parsedBula = retry.parsed;
+          break;
         }
-
-        triedSlugs.add(fallbackSlug);
-        const retry = await requestBulaBySlug(
-          fallbackSlug,
-          apiKey,
-          retryTimeoutMs
-        );
-        lastStatus = retry.status;
-
-        if (retry.status === 429) {
-          return emptyLabelRecord(
-            drug,
-            "RATE_LIMITED",
-            "Limite temporário de requisições da API ANVISA (Prescri) atingido. Tente novamente em instantes."
-          );
+        if (retry.earlyReturn) {
+          return retry.earlyReturn;
         }
-
-        if (retry.data) {
-          const retryParsed = extractClinicalBula(retry.data);
-          if (retryParsed) {
-            resolvedSlug = fallbackSlug;
-            parsedBula = retryParsed;
-            break;
-          }
+        if (lastStatus !== 404 && lastStatus !== 200) {
+          break;
         }
       }
     }

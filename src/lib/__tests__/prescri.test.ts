@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildInteractionReport } from "@/lib/interactions";
-import { fetchPrescriBula, PrescriApiError, searchPrescriDrugs } from "@/lib/prescri";
+import {
+  fetchPrescriBula,
+  PrescriApiError,
+  searchPrescriDrugs,
+  stripPrescriPresentationSuffix,
+} from "@/lib/prescri";
 import type { SelectedDrug } from "@/lib/types";
 
 const sampleDrug: SelectedDrug = {
@@ -730,5 +735,120 @@ describe("prescri client (searchPrescriDrugs)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [, init] = fetchMock.mock.calls[0];
     expect((init as RequestInit | undefined)?.cache).toBe("no-store");
+  });
+});
+
+describe("stripPrescriPresentationSuffix", () => {
+  it("strips dosage/form and trailing numeric suffixes while leaving canonical slugs untouched", () => {
+    expect(
+      stripPrescriPresentationSuffix(
+        "oxalato-de-escitalopram-15mg-comprimido-revestido-8"
+      )
+    ).toBe("oxalato-de-escitalopram");
+    expect(
+      stripPrescriPresentationSuffix("oxalato-de-escitalopram-10-mg-comprimido")
+    ).toBe("oxalato-de-escitalopram");
+    expect(stripPrescriPresentationSuffix("omega-3-1000mg-capsula-60")).toBe(
+      "omega-3"
+    );
+    expect(stripPrescriPresentationSuffix("oxalato-de-escitalopram-8")).toBe(
+      "oxalato-de-escitalopram"
+    );
+    expect(stripPrescriPresentationSuffix("oxalato-de-escitalopram")).toBeNull();
+    expect(stripPrescriPresentationSuffix("vitamina-b12")).toBeNull();
+    expect(stripPrescriPresentationSuffix("-15mg")).toBeNull();
+    expect(stripPrescriPresentationSuffix("")).toBeNull();
+  });
+});
+
+describe("fetchPrescriBula presentation-slug fallback", () => {
+  const originalApiKey = process.env.PRESCRI_API_KEY;
+
+  beforeEach(() => {
+    process.env.PRESCRI_API_KEY = "test-prescri-key";
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    if (originalApiKey === undefined) {
+      delete process.env.PRESCRI_API_KEY;
+    } else {
+      process.env.PRESCRI_API_KEY = originalApiKey;
+    }
+  });
+
+  it("retries with the stripped base slug on 404 and preserves canonical slug, generic name, and ISRS class", async () => {
+    const reconter: SelectedDrug = {
+      rxcui: "",
+      slug: "oxalato-de-escitalopram-15mg-comprimido-revestido-8",
+      name: "Reconter",
+      normalizedName: "reconter",
+    };
+
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (
+        url.endsWith("/bulas/oxalato-de-escitalopram-15mg-comprimido-revestido-8")
+      ) {
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }
+      if (url.endsWith("/bulas/oxalato-de-escitalopram")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              dados: {
+                principio: { nome: "Oxalato de Escitalopram" },
+                secoes: [
+                  {
+                    codigo: "interacoes_medicamentosas",
+                    conteudo: "Evitar uso concomitante com IMAO.",
+                  },
+                ],
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchPrescriBula(reconter);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+      "/bulas/oxalato-de-escitalopram-15mg-comprimido-revestido-8"
+    );
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain(
+      "/bulas/oxalato-de-escitalopram"
+    );
+    expect(record.found).toBe(true);
+    expect(record.slug).toBe("oxalato-de-escitalopram");
+    expect(record.setId).toBe("oxalato-de-escitalopram");
+    expect(record.genericNames).toEqual(["Oxalato de Escitalopram"]);
+    expect(record.pharmClasses.some((c) => c.includes("ISRS"))).toBe(true);
+  });
+
+  it("returns UPSTREAM_ERROR instead of NOT_FOUND when the stripped-slug retry fails transiently", async () => {
+    const reconter: SelectedDrug = {
+      rxcui: "",
+      slug: "oxalato-de-escitalopram-15mg-comprimido-revestido-8",
+      name: "Reconter",
+      normalizedName: "reconter",
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchPrescriBula(reconter);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("UPSTREAM_ERROR");
   });
 });

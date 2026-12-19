@@ -12,6 +12,10 @@ import type { DrugSuggestion, Region, SelectedDrug } from "@/lib/types";
 const MAX_CACHE_ENTRIES = 100;
 const drugSearchCache = new Map<string, DrugSuggestion[]>();
 
+export function resetDrugSearchCacheForTests(): void {
+  drugSearchCache.clear();
+}
+
 function setCachedSuggestions(key: string, items: DrugSuggestion[]) {
   if (items.length === 0) {
     drugSearchCache.delete(key);

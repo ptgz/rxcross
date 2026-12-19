@@ -687,4 +687,32 @@ describe("prescri client (searchPrescriDrugs)", () => {
       "Evitar uso concomitante com omeprazol.",
     ]);
   });
+
+  it("preserves clinical inequalities (< 30 ... > 65) while stripping real HTML tags", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          dados: {
+            principio: { nome: "Varfarina" },
+            secoes: [
+              {
+                codigo: "advertencias",
+                conteudo:
+                  "<p>Contraindicado se <strong>ClCr < 30 mL/min</strong> e idade > 65 anos.</p>",
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchPrescriBula(sampleDrug);
+
+    expect(record.found).toBe(true);
+    expect(record.sections.warnings).toEqual([
+      "Contraindicado se ClCr < 30 mL/min e idade > 65 anos.",
+    ]);
+  });
 });

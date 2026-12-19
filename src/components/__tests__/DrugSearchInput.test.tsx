@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { translations } from "@/lib/i18n";
-import { DrugSearchInput } from "../DrugSearchInput";
+import { DrugSearchInput, resetDrugSearchCacheForTests } from "../DrugSearchInput";
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -16,6 +16,10 @@ function createDeferred<T>() {
 }
 
 describe("DrugSearchInput", () => {
+  beforeEach(() => {
+    resetDrugSearchCacheForTests();
+  });
+
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
@@ -266,7 +270,7 @@ describe("DrugSearchInput", () => {
   it("resets activeIndex on Escape, reopens with ArrowDown, uses 16px text-base, and keeps no nested buttons in options", async () => {
     vi.useFakeTimers();
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       status: 200,
       json: async () => ({
@@ -304,8 +308,10 @@ describe("DrugSearchInput", () => {
       await vi.advanceTimersByTimeAsync(260);
     });
 
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     const option = screen.getByRole("option", { name: /Warfarin/i });
     expect(option.querySelector("button")).toBeNull();
+    expect(screen.getByRole("option", { name: /Ibuprofen/i })).toBeTruthy();
     expect(input.getAttribute("aria-activedescendant")).toBeTruthy();
 
     fireEvent.keyDown(input, { key: "Escape" });
@@ -317,6 +323,7 @@ describe("DrugSearchInput", () => {
     expect(input.getAttribute("aria-activedescendant")).toBeTruthy();
     expect(screen.getByRole("listbox", { name: translations.us.search.label })).toBeTruthy();
     expect(screen.getByRole("option", { name: /Warfarin/i })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Ibuprofen/i })).toBeTruthy();
   });
 
   it("sets role=status on empty results with aria-expanded=false and aborts in-flight multi-drug batch when selectedDrugs changes externally", async () => {

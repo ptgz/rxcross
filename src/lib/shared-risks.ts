@@ -105,6 +105,7 @@ export const SHARED_RISK_PROFILES: SharedRiskProfile[] = [
       pt: [
         "risco de sangramento",
         "sangramento gastrintestinal",
+        "sangramento gastrointestinal",
         "hemorragia",
       ],
     },

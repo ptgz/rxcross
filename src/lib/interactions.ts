@@ -174,6 +174,29 @@ const NON_INTERACTION_STUDY_REGEX = new RegExp(
   "gi"
 );
 
+const NEGATIVE_STUDY_CONTRAST_REGEX =
+  /(?<![a-z0-9])(?:but|however|although|except|yet|nevertheless|nonetheless|whereas|mas|porem|contudo|entretanto|exceto|embora|todavia)(?![a-z0-9])/i;
+
+const NEGATIVE_STUDY_WARNING_CUE_REGEX =
+  /(?<![a-z0-9])(?:avoid|contraindicated|contraindication|caution|warning|monitor|monitoring|discontinue|bleeding|hemorrhage|toxicity|toxic|myopathy|rhabdomyolysis|fatal|serious|severe|increase|increases|increased|decrease|decreases|decreased|elevate|elevated|reduce|reduces|reduced|potentiate|potentiates|inhibit|inhibits|inhibition|induce|induces|induction|risk|adverse|dosage adjustment|dose adjustment|evitar|evite|contraindicado|contraindicada|contraindicacao|cautela|precaucao|advertencia|monitorar|monitoramento|descontinuar|sangramento|hemorragia|toxicidade|miopatia|rabdomiolise|grave|aumenta|aumentar|aumento|reduz|reduzir|reducao|potencializa|inibe|inibicao|induz|inducao|risco|ajuste de dose)(?![a-z0-9])/i;
+
+/**
+ * Returns true only when a sentence-bounded context is a pure negative-interaction
+ * clinical pharmacology statement with no contrast clause or actionable warning cues.
+ */
+export function isPureNegativeInteractionStatement(
+  contextWindow: string
+): boolean {
+  if (!contextWindow) return false;
+  const folded = foldDiacritics(contextWindow).toLowerCase();
+  NON_INTERACTION_STUDY_REGEX.lastIndex = 0;
+  if (!NON_INTERACTION_STUDY_REGEX.test(folded)) return false;
+  if (NEGATIVE_STUDY_CONTRAST_REGEX.test(folded)) return false;
+  NON_INTERACTION_STUDY_REGEX.lastIndex = 0;
+  const residual = folded.replace(NON_INTERACTION_STUDY_REGEX, " ");
+  return !NEGATIVE_STUDY_WARNING_CUE_REGEX.test(residual);
+}
+
 function getCleanedExcerptLength(excerpt: string): number {
   return excerpt
     .replace(/^[….\s]+|[….\s]+$/g, "")
@@ -385,10 +408,7 @@ const SEARCHABLE_SECTIONS: LabelSectionKey[] = [
   "boxed_warning",
 ];
 
-const SHARED_RISK_SECTIONS: LabelSectionKey[] = [
-  ...SEARCHABLE_SECTIONS,
-  "adverse_reactions",
-];
+const SHARED_RISK_SECTIONS: LabelSectionKey[] = [...SEARCHABLE_SECTIONS];
 
 const OTC_BRAND_STOPWORDS = new Set([
   "adult",
@@ -456,12 +476,19 @@ const OTC_BRAND_STOPWORDS = new Set([
 ]);
 
 const ABSENCE_PRE_NEGATION_REGEX =
-  /(?<![a-z0-9])(?:no (?:evidence of|cases? of|reports? of|risk of|clinically (?:relevant|significant)|significant|qt|qtc|prolongation|inhibition|induction|bleeding|hemorrhage|hyperkalemia|hepatotoxicity|nephrotoxicity|serotonin|torsades|acute|renal|hepatic|liver|kidney|drug-induced|cyp\w*|effect|change)|does not (?:significantly |clinically |markedly |appear to )?(?:cause|prolong|inhibit|induce|increase|affect|produce|result in|lead to)|did not (?:significantly |clinically )?(?:cause|prolong|inhibit|induce|increase|affect|produce|show|demonstrate|observe|report)|(?:is|are|was|were|has|have) not (?:been )?(?:associated with|expected|observed|reported|seen|shown|identified|linked to|metabolized (?:by|via)|metabolised (?:by|via)|a (?:substrate|inhibitor|inducer)|an (?:inhibitor|inducer))|not (?:associated with|expected|observed|reported|seen|shown|likely to cause|metabolized (?:by|via)|metabolised (?:by|via))|without (?:evidence of|prolongation|inhibition|induction|bleeding|risk of|clinically (?:relevant|significant)|significant|causing|increasing)|neither|nor|ausencia de|sem (?:evidencia de|prolongamento|casos? de|relatos? de|risco de|inibicao|inducao|alterac(?:ao|oes)|efeitos?)|nao (?:houve|causa|prolonga|inibe|induz|aumenta|produz|provoca|altera|apresentou|foi observad[oa]|foram observad[oa]s|foi relatad[oa]|foram relatad[oa]s|ha evidencia de|esta associad[oa] a|estao associad[oa]s a|e esperad[oa]|sao esperad[oa]s|e metabolizad[oa] (?:por|pel[oa]|via)|e (?:um |uma )?(?:inibidor|indutor|substrato)|se observou))(?![a-z0-9])/i;
+  /(?<![a-z0-9])(?:no (?:evidence of|cases? of|reports? of|risk of|clinically (?:relevant|significant)|significant|qt|qtc|prolongation|inhibition|induction|bleeding|hemorrhage|hyperkalemia|hepatotoxicity|nephrotoxicity|serotonin|torsades|acute|renal|hepatic|liver|kidney|drug-induced|cyp\w*|effect|change)|does not (?:significantly |clinically |markedly |appear to )?(?:cause|prolong|inhibit|induce|increase|affect|produce|result in|lead to)|did not (?:significantly |clinically )?(?:cause|prolong|inhibit|induce|increase|affect|produce|show|demonstrate|observe|report)|(?:is|are|was|were|has|have) not (?:been )?(?:associated with|expected|observed|reported|seen|shown|identified|linked to|metabolized (?:by|via)|metabolised (?:by|via)|a (?:substrate|inhibitor|inducer)|an (?:inhibitor|inducer))|not (?:associated with|expected|observed|reported|seen|shown|likely to cause|metabolized (?:by|via)|metabolised (?:by|via))|without (?:evidence of|prolongation|inhibition|induction|bleeding|risk of|clinically (?:relevant|significant)|significant|causing|increasing)|ausencia de|sem (?:evidencia de|prolongamento|casos? de|relatos? de|risco de|inibicao|inducao|alterac(?:ao|oes)|efeitos?)|nao (?:houve|causa|prolonga|inibe|induz|aumenta|produz|provoca|altera|apresentou|foi observad[oa]|foram observad[oa]s|foi relatad[oa]|foram relatad[oa]s|ha evidencia de|esta associad[oa] a|estao associad[oa]s a|e esperad[oa]|sao esperad[oa]s|e metabolizad[oa] (?:por|pel[oa]|via)|e (?:um |uma )?(?:inibidor|indutor|substrato)|se observou))(?![a-z0-9])/i;
 
 const PASSIVE_COPULA_NEGATION_REGEX =
   /(?<![a-z0-9])(?:(?:is|are|was|were)\s+not\s+(?:significantly\s+|clinically\s+|extensively\s+|primarily\s+|substantially\s+)?(?:metabolized|metabolised)\s+(?:by|via)|not\s+(?:significantly\s+|clinically\s+|extensively\s+|primarily\s+|substantially\s+)?(?:metabolized|metabolised)\s+(?:by|via)|(?:is|are|was|were)\s+not\s+(?:a|an)\s+(?:strong\s+|potent\s+|moderate\s+|weak\s+|major\s+|significant\s+)?(?:(?:cytochrome\s+p450\s+|cyp\s*)(?:3a4|2d6)\s+)?(?:substrate|inhibitor|inducer)|(?:is|are|was|were)\s+not\s+(?:substrates|inhibitors|inducers)|nao\s+(?:e|sao|foi|foram)\s+(?:significativamente\s+|clinicamente\s+|extensivamente\s+|principalmente\s+)?metabolizad[oa]s?\s+(?:por|pel[oa]|via)|nao\s+(?:e|sao)\s+(?:um\s+|uma\s+)?(?:potente\s+|forte\s+|moderad[oa]\s+|frac[oa]\s+)?(?:(?:citocromo\s+p450\s+|cyp\s*)(?:3a4|2d6)\s+)?(?:inibidor(?:es|a|as)?|indutor(?:es|a|as)?|substrato(?:s)?))(?![a-z0-9])/i;
 
-const IMMEDIATE_PRE_ABSENCE_REGEX = /(?:^|(?<![a-z0-9]))(?:no|without)\s+$/i;
+const IMMEDIATE_PRE_ABSENCE_REGEX =
+  /(?:^|(?<![a-z0-9]))(?:(?:no|without)\s+|(?:neither|nor)\s+(?:(?:a|an|the)\s+)?(?:(?:strong|potent|moderate|weak|major|clinically\s+(?:relevant|significant)|significant)\s+)?)$/i;
+
+const PRE_NEGATION_BOUNDARY_REGEX =
+  /(?:[\r\n.!?;,]|(?<![a-z0-9])(?:but|however|although|yet|mas|porem|contudo|entretanto)(?![a-z0-9]))/gi;
+
+const POST_NEGATION_BOUNDARY_REGEX =
+  /(?:[\r\n.!?;,]|(?<![a-z0-9])(?:but|however|although|yet|mas|porem|contudo|entretanto)(?![a-z0-9]))/i;
 
 const ABSENCE_POST_NEGATION_REGEX =
   /(?<![a-z0-9])(?:(?:is|are|was|were|has|have) not (?:been )?(?:observed|expected|reported|seen|shown|identified|associated|demonstrated|anticipated)|not (?:observed|expected|reported|seen|shown|anticipated)|did not occur|does not occur|nao (?:foi observad[oa]|foram observad[oa]s|e esperad[oa]|sao esperad[oa]s|foi relatad[oa]|foram relatad[oa]s|foi identificad[oa]|ocorreu|ocorreram|se observou))(?![a-z0-9])/i;
@@ -475,9 +502,14 @@ export function isLocallyNegated(
 ): boolean {
   const rawWindowStart = Math.max(0, matchStart - 60);
   let before = foldedText.slice(rawWindowStart, matchStart);
-  const boundaryMatch = /[\r\n.!?;](?=[^\r\n.!?;]*$)/.exec(before);
-  if (boundaryMatch) {
-    before = before.slice(boundaryMatch.index + 1);
+  let lastBoundaryEnd = 0;
+  let boundaryMatch: RegExpExecArray | null;
+  PRE_NEGATION_BOUNDARY_REGEX.lastIndex = 0;
+  while ((boundaryMatch = PRE_NEGATION_BOUNDARY_REGEX.exec(before)) !== null) {
+    lastBoundaryEnd = boundaryMatch.index + boundaryMatch[0].length;
+  }
+  if (lastBoundaryEnd > 0) {
+    before = before.slice(lastBoundaryEnd);
   }
   const clauseUpToMatchEnd = `${before}${foldedText.slice(matchStart, matchEnd)}`;
   if (
@@ -493,7 +525,7 @@ export function isLocallyNegated(
     matchEnd + POST_NEGATION_WINDOW_CHARS
   );
   let after = foldedText.slice(matchEnd, rawWindowEnd);
-  const afterBoundaryMatch = /[\r\n.!?;]/.exec(after);
+  const afterBoundaryMatch = POST_NEGATION_BOUNDARY_REGEX.exec(after);
   if (afterBoundaryMatch) {
     after = after.slice(0, afterBoundaryMatch.index);
   }
@@ -786,6 +818,8 @@ export function findDirectionalMatches(
     if (directTerms.length > 0) {
       const excerpts = extractExcerptsFromText(combinedText, directTerms, 6);
       for (const item of excerpts) {
+        if (isPureNegativeInteractionStatement(item.contextWindow)) continue;
+
         const excerptKey = normalizeExcerptKey(section, item.excerpt);
         if (seenExcerpts.has(excerptKey)) continue;
         seenExcerpts.add(excerptKey);
@@ -817,6 +851,8 @@ export function findDirectionalMatches(
     for (const group of classGroups) {
       const excerpts = extractExcerptsFromText(combinedText, group.terms, 4);
       for (const item of excerpts) {
+        if (isPureNegativeInteractionStatement(item.contextWindow)) continue;
+
         const excerptKey = normalizeExcerptKey(section, item.excerpt);
         if (seenExcerpts.has(excerptKey)) continue;
         seenExcerpts.add(excerptKey);
@@ -982,16 +1018,11 @@ export function findSharedRiskMatches(
     });
     if (alreadyCovered) continue;
 
-    const sectionsForProfile =
-      profile.id === "cns_depression"
-        ? SEARCHABLE_SECTIONS
-        : SHARED_RISK_SECTIONS;
-
     const evidenceA = findDrugRiskEvidence(
       drugA,
       labelA,
       patterns,
-      sectionsForProfile
+      SHARED_RISK_SECTIONS
     );
     if (!evidenceA) continue;
 
@@ -999,7 +1030,7 @@ export function findSharedRiskMatches(
       drugB,
       labelB,
       patterns,
-      sectionsForProfile
+      SHARED_RISK_SECTIONS
     );
     if (!evidenceB) continue;
 

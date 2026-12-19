@@ -152,7 +152,7 @@ function stripHtmlToPlainText(raw: string): string {
   const withoutTags = raw
     .replace(/<br\s*\/?>/gi, " ")
     .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, " ")
-    .replace(/<[^>]+>/g, " ");
+    .replace(/<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/gi, " ");
 
   return decodeHtmlEntities(withoutTags).replace(/\s+/g, " ").trim();
 }

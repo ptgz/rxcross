@@ -1122,5 +1122,162 @@ describe("matching engine", () => {
       expect(comboReport.summary.directMentionPairs).toBe(1);
       expect(comboReport.summary.sharedRiskPairs).toBe(1);
     });
+
+    it("scopes negation to the local clause so contrast clauses do not suppress positive Tier 3 risks", () => {
+      const fluoxetine = makeDrug("Fluoxetine");
+      const metoprolol = makeDrug("Metoprolol");
+      const azithromycin = makeDrug("Azithromycin");
+      const escitalopram = makeDrug("Escitalopram");
+
+      // 1. "is not metabolized by CYP3A4, but is a strong CYP2D6 inhibitor" -> CYP3A4 negated, CYP2D6 fires
+      const fluLabel = makeLabel(fluoxetine, {
+        drug_interactions: [
+          "Fluoxetine is not metabolized by CYP3A4, but is a strong CYP2D6 inhibitor.",
+        ],
+      });
+      const metLabel = makeLabel(metoprolol, {
+        drug_interactions: [
+          "Metoprolol is primarily a CYP2D6 substrate and is metabolized by CYP3A4.",
+        ],
+      });
+      const cypMatches = findSharedRiskMatches(
+        fluoxetine,
+        fluLabel,
+        metoprolol,
+        metLabel,
+        [],
+        "us"
+      );
+      expect(cypMatches.some((m) => m.riskId === "cyp3a4_overlap")).toBe(false);
+      expect(cypMatches.some((m) => m.riskId === "cyp2d6_overlap")).toBe(true);
+
+      // 2. Contrast conjunction "however" preserves QT prolongation risk
+      const aziLabel = makeLabel(azithromycin, {
+        warnings: [
+          "Azithromycin does not inhibit CYP3A4, however QT prolongation has been reported.",
+        ],
+      });
+      const escLabel = makeLabel(escitalopram, {
+        warnings: ["May cause dose-dependent QT prolongation."],
+      });
+      const qtMatches = findSharedRiskMatches(
+        azithromycin,
+        aziLabel,
+        escitalopram,
+        escLabel,
+        [],
+        "us"
+      );
+      expect(qtMatches.some((m) => m.riskId === "qt_prolongation")).toBe(true);
+
+      // 3. "Neither age nor dose reduction prevents hepatotoxicity" is NOT falsely negated,
+      // while "Neither QT prolongation nor torsades de pointes" IS negated
+      const hepSentence =
+        "neither age nor dose reduction prevents hepatotoxicity";
+      const hepIdx = hepSentence.indexOf("hepatotoxicity");
+      expect(
+        isLocallyNegated(hepSentence, hepIdx, hepIdx + "hepatotoxicity".length)
+      ).toBe(false);
+
+      const negQtSentence =
+        "neither qt prolongation nor torsades de pointes was observed";
+      const negQtIdx = negQtSentence.indexOf("qt prolongation");
+      expect(
+        isLocallyNegated(
+          negQtSentence,
+          negQtIdx,
+          negQtIdx + "qt prolongation".length
+        )
+      ).toBe(true);
+    });
+
+    it("excludes pure negative PK study mentions while retaining mixed sentences with real warnings", () => {
+      const drugA = makeDrug("Omeprazole");
+      const drugB = makeDrug("Clarithromycin");
+
+      // Pure negative EN statement -> excluded (no false crimson Direct mention)
+      const pureNegEn = buildInteractionReport(
+        [drugA, drugB],
+        [
+          makeLabel(drugA, {
+            drug_interactions: [
+              "Coadministration with clarithromycin showed no clinically significant pharmacokinetic interaction and did not alter the pharmacokinetics of omeprazole.",
+            ],
+          }),
+          makeLabel(drugB),
+        ],
+        "us"
+      );
+      expect(pureNegEn.pairs[0].status).toBe("no_mention_found");
+      expect(pureNegEn.pairs[0].matches).toHaveLength(0);
+
+      // Pure negative PT-BR statement -> excluded
+      const pureNegPt = buildInteractionReport(
+        [drugA, drugB],
+        [
+          makeLabel(drugA, {
+            drug_interactions: [
+              "O uso concomitante com clarithromycin não apresentou interação clinicamente significativa e não alterou a farmacocinética.",
+            ],
+          }),
+          makeLabel(drugB),
+        ],
+        "br"
+      );
+      expect(pureNegPt.pairs[0].status).toBe("no_mention_found");
+      expect(pureNegPt.pairs[0].matches).toHaveLength(0);
+
+      // Mixed sentence with contrast + warning -> retained as direct mention
+      const mixedWarning = buildInteractionReport(
+        [drugA, drugB],
+        [
+          makeLabel(drugA, {
+            drug_interactions: [
+              "Coadministration with clarithromycin showed no clinically significant pharmacokinetic interaction, but monitor patients for increased bleeding risk.",
+            ],
+          }),
+          makeLabel(drugB),
+        ],
+        "us"
+      );
+      expect(mixedWarning.pairs[0].status).toBe("mention_found");
+      expect(mixedWarning.pairs[0].matchType).toBe("direct");
+      expect(mixedWarning.pairs[0].matches).toHaveLength(1);
+    });
+
+    it("excludes adverse_reactions from Tier 3 shared risks and matches PT 'sangramento gastrointestinal' in warnings", () => {
+      const drugA = makeDrug("DrugA");
+      const drugB = makeDrug("DrugB");
+
+      // Postmarketing adverse_reactions-only hemorrhage must NOT trigger bleeding_risk
+      const arOnly = findSharedRiskMatches(
+        drugA,
+        makeLabel(drugA, {
+          adverse_reactions: ["Rare postmarketing conjunctival hemorrhage."],
+        }),
+        drugB,
+        makeLabel(drugB, {
+          adverse_reactions: ["Postmarketing vaginal hemorrhage reported."],
+        }),
+        [],
+        "us"
+      );
+      expect(arOnly).toHaveLength(0);
+
+      // PT "sangramento gastrointestinal" spelling in warnings triggers bleeding_risk
+      const ptBleeding = findSharedRiskMatches(
+        drugA,
+        makeLabel(drugA, {
+          warnings: ["Pode aumentar o risco de sangramento gastrointestinal grave."],
+        }),
+        drugB,
+        makeLabel(drugB, {
+          warnings: ["Monitorar sinais de sangramento gastrointestinal durante o uso."],
+        }),
+        [],
+        "br"
+      );
+      expect(ptBleeding.some((m) => m.riskId === "bleeding_risk")).toBe(true);
+    });
   });
 });

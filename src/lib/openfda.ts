@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { extractPharmClasses, inferEnglishPharmClasses } from "./pharm-classes";
 import { stripSaltSuffix } from "./rxnorm";
 import type { DrugLabelRecord, SelectedDrug } from "./types";
@@ -194,7 +195,11 @@ function splitIngredients(raw: string): string[] {
     new Set(
       raw
         .split(/\s*(?:[,/;+]|\s+(?:and|with)\s+)\s*/i)
-        .map((part) => sanitizeFdaQueryValue(stripSaltSuffix(part)))
+        .map((part) =>
+          sanitizeFdaQueryValue(
+            stripSaltSuffix(part.replace(/^(?:and|with)\s+/i, ""))
+          )
+        )
         .filter((part) => part.length >= 2)
     )
   );
@@ -261,24 +266,26 @@ function scoreLabelSpecificity(
       }
     }
   } else {
-    const targetIngredientKey = context.targetNames
-      .filter((n) => isComboGenericName(n))
-      .map((n) => splitIngredients(n).sort().join(" + "))
-      .find(Boolean);
+    const targetIngredients = Array.from(
+      new Set(
+        context.targetNames
+          .filter((n) => isComboGenericName(n))
+          .flatMap((n) => splitIngredients(n))
+      )
+    ).sort();
+    const targetIngredientKey = targetIngredients.join(" + ");
 
-    for (const g of generics) {
-      if (context.targetNames.includes(g)) {
-        exactSingleGenericMatch = 1;
-        break;
-      }
-      if (
-        targetIngredientKey &&
-        isComboGenericName(g) &&
-        splitIngredients(g).sort().join(" + ") === targetIngredientKey
-      ) {
-        exactSingleGenericMatch = 1;
-        break;
-      }
+    const candidateIngredients = Array.from(
+      new Set(generics.flatMap((g) => splitIngredients(g)))
+    ).sort();
+    const candidateIngredientKey = candidateIngredients.join(" + ");
+
+    if (
+      targetIngredients.length >= 2 &&
+      candidateIngredients.length === targetIngredients.length &&
+      candidateIngredientKey === targetIngredientKey
+    ) {
+      exactSingleGenericMatch = 1;
     }
   }
 
@@ -314,6 +321,15 @@ function isAcceptableSingleIngredientCandidate(
   if (spec.exactSingleGenericMatch === 1) return true;
   if (spec.exactBrandMatch === 1) return true;
   // Allow verified non-combo RxCUI match only when generic_name does not name a different drug
+  if (spec.rxcuiMatch === 1 && spec.genericCount === 0) return true;
+  return false;
+}
+
+function isAcceptableMultiIngredientCandidate(
+  spec: LabelSpecificityScore
+): boolean {
+  if (spec.exactSingleGenericMatch === 1) return true;
+  // Allow verified RxCUI match only when generic_name does not name a different/superset combo
   if (spec.rxcuiMatch === 1 && spec.genericCount === 0) return true;
   return false;
 }
@@ -384,8 +400,13 @@ function selectBestOpenFdaResult(
     if (score.searchableCount === 0) continue;
 
     const spec = scoreLabelSpecificity(candidate, context);
-    if (context && !targetIsMulti && !isAcceptableSingleIngredientCandidate(spec)) {
-      continue;
+    if (context) {
+      const acceptable = targetIsMulti
+        ? isAcceptableMultiIngredientCandidate(spec)
+        : isAcceptableSingleIngredientCandidate(spec);
+      if (!acceptable) {
+        continue;
+      }
     }
 
     if (
@@ -409,7 +430,7 @@ async function queryOpenFda(
   const url = buildOpenFdaUrl(searchExpression);
   const response = await fetch(url, {
     headers: { Accept: "application/json" },
-    next: { revalidate: CACHE_TTL_SECONDS },
+    cache: "no-store",
     signal: AbortSignal.timeout(timeoutMs),
   });
 
@@ -432,12 +453,19 @@ async function queryOpenFda(
   };
 }
 
-/**
- * Fetches an official FDA Drug Label for a drug using openFDA.
- * Prioritizes `openfda.generic_name:"..."` and falls back to salt-stripped generic,
- * substance_name, or brand_name when needed.
- */
-export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRecord> {
+class UncacheableOpenFdaResult extends Error {
+  readonly record: DrugLabelRecord;
+
+  constructor(record: DrugLabelRecord) {
+    super(record.errorCode ?? "UNCACHEABLE_OPENFDA_RESULT");
+    this.name = "UncacheableOpenFdaResult";
+    this.record = record;
+  }
+}
+
+async function fetchOpenFdaLabelUncached(
+  drug: SelectedDrug
+): Promise<DrugLabelRecord> {
   const rawQueryInput = drug.normalizedName || drug.name;
   const validatedInput = validateDrugQueryInput(rawQueryInput);
   const primaryName = validatedInput ? sanitizeFdaQueryValue(validatedInput) : "";
@@ -552,6 +580,10 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       const { status, result } = await queryOpenFda(expression, timeoutMs, matchContext);
 
       if (status === 429) {
+        if (interactionlessFallback) {
+          matchedResult = interactionlessFallback;
+          break;
+        }
         return buildEmptyLabelRecord(
           drug,
           "RATE_LIMITED",
@@ -589,11 +621,15 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       }
     }
   } catch {
-    return buildEmptyLabelRecord(
-      drug,
-      "UPSTREAM_ERROR",
-      `Unable to retrieve the FDA label for ${drug.name} from openFDA right now.`
-    );
+    if (interactionlessFallback) {
+      matchedResult = interactionlessFallback;
+    } else {
+      return buildEmptyLabelRecord(
+        drug,
+        "UPSTREAM_ERROR",
+        `Unable to retrieve the FDA label for ${drug.name} from openFDA right now.`
+      );
+    }
   }
 
   if (!matchedResult && interactionlessFallback) {
@@ -663,4 +699,74 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
       adverse_reactions: adverseReactions,
     },
   };
+}
+
+const getCachedOpenFdaLabel = unstable_cache(
+  async (
+    primaryName: string,
+    cleanRxcui: string,
+    queryName: string
+  ): Promise<DrugLabelRecord> => {
+    const record = await fetchOpenFdaLabelUncached({
+      rxcui: cleanRxcui,
+      name: queryName,
+      normalizedName: primaryName,
+    });
+    if (!record.found) {
+      throw new UncacheableOpenFdaResult(record);
+    }
+    return record;
+  },
+  ["openfda-label-v1"],
+  { revalidate: CACHE_TTL_SECONDS }
+);
+
+/**
+ * Fetches an official FDA Drug Label for a drug using openFDA.
+ * Raw openFDA responses (`limit=5`) can exceed Next.js's 2 MB FetchCache ceiling,
+ * so raw fetches use `cache: "no-store"` and only the slim extracted `DrugLabelRecord`
+ * is cached for 7 days via `unstable_cache` (falling back to direct execution when
+ * Next.js incremental cache is unavailable, e.g. in unit tests).
+ */
+export async function fetchOpenFdaLabel(
+  drug: SelectedDrug
+): Promise<DrugLabelRecord> {
+  const rawQueryInput = drug.normalizedName || drug.name;
+  const validatedInput = validateDrugQueryInput(rawQueryInput);
+  const primaryName = validatedInput ? sanitizeFdaQueryValue(validatedInput) : "";
+
+  if (!primaryName) {
+    return buildEmptyLabelRecord(
+      drug,
+      "NOT_FOUND",
+      `No structured FDA drug label found in openFDA for "${drug.name}".`
+    );
+  }
+
+  const cleanRxcui =
+    drug.rxcui?.trim() && /^\d+$/.test(drug.rxcui.trim())
+      ? drug.rxcui.trim()
+      : "";
+
+  try {
+    const cached = await getCachedOpenFdaLabel(
+      primaryName,
+      cleanRxcui,
+      drug.name
+    );
+    return {
+      ...cached,
+      queryName: drug.name,
+      rxcui: drug.rxcui,
+    };
+  } catch (error) {
+    if (error instanceof UncacheableOpenFdaResult) {
+      return {
+        ...error.record,
+        queryName: drug.name,
+        rxcui: drug.rxcui,
+      };
+    }
+    return fetchOpenFdaLabelUncached(drug);
+  }
 }

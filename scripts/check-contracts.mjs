@@ -247,6 +247,125 @@ async function checkDrugsEndpoint(query, region) {
   return data.suggestions;
 }
 
+function foldAscii(value) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function isClinicalPrescriSectionKey(rawKey) {
+  const folded = foldAscii(rawKey);
+  if (!folded) return false;
+  if (/armazenamento|conservac|estocagem/.test(folded)) return false;
+  return /interac|medicamentosas|contraindic|contra-indic|contra indic|quando_nao_usar|quando nao devo usar|tarja_preta|tarja preta|tarja-preta|boxed_warning|aviso_importante|alerta_maximo|advertenc|precauc|cuidados|o que devo saber|restric/.test(
+    folded
+  );
+}
+
+function hasNonEmptySectionText(value) {
+  if (typeof value === "string") {
+    return value.replace(/<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/gi, " ").trim().length > 0;
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => hasNonEmptySectionText(entry));
+  }
+  if (value && typeof value === "object") {
+    return [
+      value.conteudo,
+      value.texto,
+      value.content,
+      value.text,
+      value.html,
+      value.descricao,
+    ].some((field) => hasNonEmptySectionText(field));
+  }
+  return false;
+}
+
+function hasNonEmptyClinicalPrescriSection(bula) {
+  const rawSecoes = bula.secoes ?? bula.sections ?? bula.conteudo;
+
+  if (Array.isArray(rawSecoes)) {
+    for (const entry of rawSecoes) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const keys = [
+        entry.codigo,
+        entry.chave,
+        entry.key,
+        entry.tipo,
+        entry.secao,
+        entry.titulo,
+        entry.title,
+        entry.nome,
+      ].filter((v) => typeof v === "string" && v.trim().length > 0);
+      if (
+        keys.some((key) => isClinicalPrescriSectionKey(key)) &&
+        hasNonEmptySectionText(entry)
+      ) {
+        return true;
+      }
+    }
+  } else if (rawSecoes && typeof rawSecoes === "object") {
+    for (const [key, value] of Object.entries(rawSecoes)) {
+      if (isClinicalPrescriSectionKey(key) && hasNonEmptySectionText(value)) {
+        return true;
+      }
+    }
+  }
+
+  for (const [key, value] of Object.entries(bula)) {
+    if (key === "secoes" || key === "sections" || key === "conteudo") continue;
+    if (isClinicalPrescriSectionKey(key) && hasNonEmptySectionText(value)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function assertSectionTextsContract(data, pair, context) {
+  assert(
+    data.sectionTexts &&
+      typeof data.sectionTexts === "object" &&
+      !Array.isArray(data.sectionTexts) &&
+      Object.keys(data.sectionTexts).length > 0,
+    `${context}: expected non-empty sectionTexts map`
+  );
+
+  const referencedKeys = [];
+  for (const match of pair.matches) {
+    if (typeof match.sectionTextKey === "string" && match.sectionTextKey) {
+      referencedKeys.push(match.sectionTextKey);
+    }
+    if (
+      typeof match.sharedRiskEvidence?.drugA?.sectionTextKey === "string" &&
+      match.sharedRiskEvidence.drugA.sectionTextKey
+    ) {
+      referencedKeys.push(match.sharedRiskEvidence.drugA.sectionTextKey);
+    }
+    if (
+      typeof match.sharedRiskEvidence?.drugB?.sectionTextKey === "string" &&
+      match.sharedRiskEvidence.drugB.sectionTextKey
+    ) {
+      referencedKeys.push(match.sharedRiskEvidence.drugB.sectionTextKey);
+    }
+  }
+
+  assert(
+    referencedKeys.length > 0,
+    `${context}: expected at least one match with a sectionTextKey`
+  );
+
+  for (const key of referencedKeys) {
+    assert(
+      typeof data.sectionTexts[key] === "string" &&
+        data.sectionTexts[key].trim().length > 0,
+      `${context}: sectionTexts["${key}"] must be a non-empty string`
+    );
+  }
+}
+
 function toCheckDrugInput(suggestion, fallbackName) {
   const input = {
     name: suggestion?.name || fallbackName,
@@ -460,19 +579,9 @@ async function run() {
         "Prescri upstream /bulas: response must contain a bula object"
       );
 
-      const hasSectionContainer =
-        Array.isArray(bula.secoes) ||
-        Boolean(bula.secoes && typeof bula.secoes === "object") ||
-        Array.isArray(bula.sections) ||
-        Boolean(bula.sections && typeof bula.sections === "object") ||
-        Array.isArray(bula.conteudo) ||
-        Boolean(bula.conteudo && typeof bula.conteudo === "object") ||
-        Object.keys(bula).some((key) =>
-          /interac|contraindic|advertenc|precauc|tarja_preta|reac/i.test(key)
-        );
       assert(
-        hasSectionContainer,
-        "Prescri upstream /bulas: missing expected secoes/sections/conteudo fields"
+        hasNonEmptyClinicalPrescriSection(bula),
+        "Prescri upstream /bulas: expected at least one non-empty clinical section (interacoes/contraindicacoes/advertencias/tarja_preta)"
       );
 
       const hasIdentityField = Boolean(
@@ -566,6 +675,12 @@ async function run() {
         data.pairs[0].matches.length > 0,
       `POST /api/check (US): expected mention_found with matches for Warfarin + Aspirin, got status=${data.pairs[0].status}, matches=${data.pairs[0].matches.length}`
     );
+    assert(
+      data.pairs[0].matchType === "direct" ||
+        data.pairs[0].matchType === "both",
+      `POST /api/check (US): expected matchType direct/both for Warfarin + Aspirin, got ${data.pairs[0].matchType}`
+    );
+    assertSectionTextsContract(data, data.pairs[0], "POST /api/check (US)");
 
     const firstMatch = data.pairs[0].matches[0];
     assert(
@@ -576,7 +691,7 @@ async function run() {
       "POST /api/check (US): match entry missing expected fields"
     );
 
-    return `status=${data.pairs[0].status}, matches=${data.pairs[0].matches.length}`;
+    return `status=${data.pairs[0].status}, matchType=${data.pairs[0].matchType}, matches=${data.pairs[0].matches.length}`;
   });
 
   await runStep("BR /api/check", async () => {
@@ -617,8 +732,15 @@ async function run() {
         data.pairs[0].matches.length > 0,
       `POST /api/check (BR): expected mention_found with matches for Escitalopram + Azitromicina, got status=${data.pairs[0].status}, matches=${data.pairs[0].matches.length}`
     );
+    assert(
+      ["direct", "class", "both", "shared_risk"].includes(
+        data.pairs[0].matchType
+      ),
+      `POST /api/check (BR): expected actionable matchType for Escitalopram + Azitromicina, got ${data.pairs[0].matchType}`
+    );
+    assertSectionTextsContract(data, data.pairs[0], "POST /api/check (BR)");
 
-    return `status=${data.pairs[0].status}, matches=${data.pairs[0].matches.length}`;
+    return `status=${data.pairs[0].status}, matchType=${data.pairs[0].matchType}, matches=${data.pairs[0].matches.length}`;
   });
 
   const failed = results.filter((r) => !r.ok);

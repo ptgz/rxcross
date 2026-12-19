@@ -1218,4 +1218,254 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
     expect(acetaRecord.found).toBe(true);
     expect(acetaRecord.setId).toBe("aceta-otc-interactions");
   });
+
+  it("rejects superset MIN labels (barbiturate/opioid/triple combos) and accepts multi-element generic_name MIN arrays", async () => {
+    const acetaCaffeine: SelectedDrug = {
+      rxcui: "214182",
+      name: "Acetaminophen / Caffeine",
+      normalizedName: "acetaminophen / caffeine",
+    };
+
+    // 1. Acetaminophen / Caffeine must reject 3-ingredient barbiturate and opioid labels, falling through to exact 2-ingredient OTC
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL) => {
+        const search = new URL(String(input)).searchParams.get("search") ?? "";
+        if (search.includes("_exists_:drug_interactions")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                results: [
+                  {
+                    set_id: "butalbital-superset",
+                    openfda: {
+                      generic_name: ["BUTALBITAL, ACETAMINOPHEN, AND CAFFEINE"],
+                    },
+                    drug_interactions: ["Barbiturate CNS depression."],
+                    warnings: ["Abuse and dependence."],
+                  },
+                  {
+                    set_id: "dihydrocodeine-superset",
+                    openfda: {
+                      generic_name: [
+                        "ACETAMINOPHEN, CAFFEINE, AND DIHYDROCODEINE BITARTRATE",
+                      ],
+                    },
+                    boxed_warning: ["WARNING: OPIOID ADDICTION."],
+                    drug_interactions: ["Opioid CNS depressant interaction."],
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        if (search === 'openfda.generic_name:"acetaminophen and caffeine"') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                results: [
+                  {
+                    set_id: "exact-aceta-caffeine-otc",
+                    openfda: {
+                      generic_name: ["ACETAMINOPHEN AND CAFFEINE"],
+                    },
+                    warnings: ["Liver warning."],
+                    ask_doctor_or_pharmacist: [
+                      "Ask a doctor before use if taking warfarin.",
+                    ],
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      })
+    );
+
+    const acetaCafRecord = await fetchOpenFdaLabel(acetaCaffeine);
+    expect(acetaCafRecord.found).toBe(true);
+    expect(acetaCafRecord.setId).toBe("exact-aceta-caffeine-otc");
+    expect(acetaCafRecord.hasBoxedWarning).toBe(false);
+
+    // 2. Amlodipine / Valsartan must reject 3-ingredient + HYDROCHLOROTHIAZIDE superset
+    const amloVal: SelectedDrug = {
+      rxcui: "722131",
+      name: "Amlodipine / Valsartan",
+      normalizedName: "amlodipine / valsartan",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: "exforge-hct-superset",
+                  openfda: {
+                    generic_name: [
+                      "AMLODIPINE, VALSARTAN, AND HYDROCHLOROTHIAZIDE",
+                    ],
+                  },
+                  drug_interactions: ["Lithium toxicity with thiazides."],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        )
+      )
+    );
+    const amloValRecord = await fetchOpenFdaLabel(amloVal);
+    expect(amloValRecord.found).toBe(false);
+    expect(amloValRecord.errorCode).toBe("NOT_FOUND");
+
+    // 3. Multi-element generic_name array matches exact MIN combination
+    const amoxClav: SelectedDrug = {
+      rxcui: "197381",
+      name: "Amoxicillin / Clavulanate",
+      normalizedName: "amoxicillin / clavulanate",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "amox-clav-array-setid",
+                openfda: {
+                  generic_name: ["AMOXICILLIN", "CLAVULANATE POTASSIUM"],
+                },
+                drug_interactions: ["May increase INR with warfarin."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+    );
+    const amoxClavRecord = await fetchOpenFdaLabel(amoxClav);
+    expect(amoxClavRecord.found).toBe(true);
+    expect(amoxClavRecord.setId).toBe("amox-clav-array-setid");
+  });
+
+  it("accepts USAN ester/prodrug/salt single-ingredient FDA labels (Dabigatran, Candesartan, Olmesartan, Perindopril, Edoxaban)", async () => {
+    const cases: Array<{ drug: SelectedDrug; fdaGeneric: string; setId: string }> = [
+      {
+        drug: { rxcui: "1037042", name: "Dabigatran", normalizedName: "dabigatran" },
+        fdaGeneric: "DABIGATRAN ETEXILATE MESYLATE",
+        setId: "dabigatran-set",
+      },
+      {
+        drug: { rxcui: "214354", name: "Candesartan", normalizedName: "candesartan" },
+        fdaGeneric: "CANDESARTAN CILEXETIL",
+        setId: "candesartan-set",
+      },
+      {
+        drug: { rxcui: "321064", name: "Olmesartan", normalizedName: "olmesartan" },
+        fdaGeneric: "OLMESARTAN MEDOXOMIL",
+        setId: "olmesartan-set",
+      },
+      {
+        drug: { rxcui: "54552", name: "Perindopril", normalizedName: "perindopril" },
+        fdaGeneric: "PERINDOPRIL ERBUMINE",
+        setId: "perindopril-set",
+      },
+      {
+        drug: { rxcui: "1599538", name: "Edoxaban", normalizedName: "edoxaban" },
+        fdaGeneric: "EDOXABAN TOSYLATE",
+        setId: "edoxaban-set",
+      },
+    ];
+
+    for (const item of cases) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  set_id: item.setId,
+                  openfda: { generic_name: [item.fdaGeneric] },
+                  drug_interactions: ["Monitor concomitant therapy."],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        )
+      );
+
+      const record = await fetchOpenFdaLabel(item.drug);
+      expect(record.found).toBe(true);
+      expect(record.setId).toBe(item.setId);
+    }
+  });
+
+  it("preserves an already-captured interactionlessFallback label when a later speculative attempt times out or returns 429", async () => {
+    const acetaDrug: SelectedDrug = {
+      rxcui: "161",
+      name: "Acetaminophen",
+      normalizedName: "acetaminophen",
+    };
+
+    const makeWarningsOnlyResponse = () =>
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              set_id: "aceta-fallback-warnings",
+              openfda: { generic_name: ["ACETAMINOPHEN"] },
+              warnings: ["Liver warning: severe liver damage may occur."],
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+
+    // Case 1: Late timeout after capturing interactionlessFallback
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL) => {
+        const search = new URL(String(input)).searchParams.get("search") ?? "";
+        if (search === 'openfda.generic_name.exact:"ACETAMINOPHEN"') {
+          return Promise.resolve(makeWarningsOnlyResponse());
+        }
+        if (search === 'openfda.rxcui:"161"') {
+          return Promise.reject(
+            new DOMException("The operation was aborted due to timeout", "TimeoutError")
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      })
+    );
+
+    const timeoutRescued = await fetchOpenFdaLabel(acetaDrug);
+    expect(timeoutRescued.found).toBe(true);
+    expect(timeoutRescued.setId).toBe("aceta-fallback-warnings");
+
+    // Case 2: Late HTTP 429 after capturing interactionlessFallback
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL) => {
+        const search = new URL(String(input)).searchParams.get("search") ?? "";
+        if (search === 'openfda.generic_name.exact:"ACETAMINOPHEN"') {
+          return Promise.resolve(makeWarningsOnlyResponse());
+        }
+        if (search === 'openfda.rxcui:"161"') {
+          return Promise.resolve(new Response(null, { status: 429 }));
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      })
+    );
+
+    const rateLimitRescued = await fetchOpenFdaLabel(acetaDrug);
+    expect(rateLimitRescued.found).toBe(true);
+    expect(rateLimitRescued.setId).toBe("aceta-fallback-warnings");
+  });
 });

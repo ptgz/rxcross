@@ -85,6 +85,21 @@ const SALT_SUFFIXES = [
   "oxide",
   "hydroxide",
   "hyclate",
+  "cilexetil",
+  "medoxomil",
+  "erbumine",
+  "etexilate",
+  "tosylate",
+  "dihydrochloride",
+  "propionate",
+  "furoate",
+  "dipropionate",
+  "axetil",
+  "proxetil",
+  "mofetil",
+  "benzoate",
+  "valerate",
+  "hemihydrate",
 ];
 
 /**
@@ -225,6 +240,7 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
   };
 
   let partialFailure = false;
+  let fallbackFailed = false;
   let primaryError: unknown = null;
   const deadline = Date.now() + TOTAL_FETCH_BUDGET_MS;
 
@@ -264,6 +280,7 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
     const approxTimeoutMs = getRemainingTimeoutMs();
     if (approxTimeoutMs === null) {
       partialFailure = true;
+      fallbackFailed = true;
       if (primaryError !== null) {
         throw primaryError;
       }
@@ -284,6 +301,7 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
         }
         void err;
         partialFailure = true;
+        fallbackFailed = true;
       }
 
       if (approxData) {
@@ -300,6 +318,7 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
           const propertiesTimeoutMs = getRemainingTimeoutMs();
           if (propertiesTimeoutMs === null) {
             partialFailure = true;
+            fallbackFailed = true;
           } else {
             const resolvedList = await Promise.all(
               uniqueCandidateRxcuis.map((rxcui) =>
@@ -310,6 +329,7 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
             for (const item of resolvedList) {
               if (item.failed) {
                 partialFailure = true;
+                fallbackFailed = true;
               }
               if (!item.props) continue;
               addIfAllowed(item.props.rxcui, item.props.name, item.props.tty);
@@ -318,6 +338,10 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
         }
       }
     }
+  }
+
+  if (primaryError !== null && collected.length === 0 && fallbackFailed) {
+    throw primaryError;
   }
 
   // 3. Sort: exact match -> prefix match -> IN before MIN -> shorter name -> alphabetical

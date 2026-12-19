@@ -319,4 +319,42 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
     expect(meta.partialFailure).toBe(true);
     expect(meta.suggestions.map((r) => r.normalizedName)).toEqual(["warfarin"]);
   });
+
+  it("strips chained USAN ester/prodrug/salt modifiers cleanly", () => {
+    expect(stripSaltSuffix("dabigatran etexilate mesylate")).toBe("dabigatran");
+    expect(stripSaltSuffix("candesartan cilexetil")).toBe("candesartan");
+    expect(stripSaltSuffix("olmesartan medoxomil")).toBe("olmesartan");
+    expect(stripSaltSuffix("perindopril erbumine")).toBe("perindopril");
+    expect(stripSaltSuffix("edoxaban tosylate")).toBe("edoxaban");
+    expect(stripSaltSuffix("levocetirizine dihydrochloride")).toBe("levocetirizine");
+    expect(stripSaltSuffix("fluticasone propionate")).toBe("fluticasone");
+    expect(stripSaltSuffix("omeprazole magnesium hemihydrate")).toBe("omeprazole");
+  });
+
+  it("throws an upstream error when primary Clinical Tables fails and all fallback /properties.json lookups fail with zero suggestions", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.includes("clinicaltables.nlm.nih.gov")) {
+        return Promise.resolve(new Response(null, { status: 503 }));
+      }
+      if (url.includes("/approximateTerm.json")) {
+        return Promise.resolve(
+          jsonResponse({
+            approximateGroup: {
+              candidate: [{ rxcui: "11289" }, { rxcui: "5640" }],
+            },
+          })
+        );
+      }
+      if (url.includes("/properties.json")) {
+        return Promise.resolve(new Response(null, { status: 503 }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(searchRxNormDrugsWithMeta("warfarin")).rejects.toThrow(
+      /RxNorm API returned status 503/
+    );
+  });
 });

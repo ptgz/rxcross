@@ -150,10 +150,13 @@ async function fetchRxNormJson<T>(url: string): Promise<T | null> {
 
 async function resolveRxcuiProperties(
   rxcui: string
-): Promise<{ rxcui: string; name: string; tty: string } | null> {
+): Promise<{
+  props: { rxcui: string; name: string; tty: string } | null;
+  failed: boolean;
+}> {
   const trimmed = rxcui.trim();
   if (!/^\d+$/.test(trimmed)) {
-    return null;
+    return { props: null, failed: false };
   }
 
   try {
@@ -162,12 +165,15 @@ async function resolveRxcuiProperties(
     );
     const props = data?.properties;
     if (props?.rxcui && props?.name && props?.tty) {
-      return { rxcui: props.rxcui, name: props.name, tty: props.tty };
+      return {
+        props: { rxcui: props.rxcui, name: props.name, tty: props.tty },
+        failed: false,
+      };
     }
   } catch {
-    return null;
+    return { props: null, failed: true };
   }
-  return null;
+  return { props: null, failed: false };
 }
 
 /**
@@ -198,7 +204,7 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
     throw drugsOutcome.reason;
   }
 
-  const partialFailure =
+  let partialFailure =
     drugsOutcome.status === "rejected" || approxOutcome.status === "rejected";
 
   const drugsData =
@@ -257,9 +263,12 @@ export async function searchRxNormDrugsWithMeta(query: string): Promise<{
         uniqueCandidateRxcuis.map((rxcui) => resolveRxcuiProperties(rxcui))
       );
 
-      for (const props of resolvedList) {
-        if (!props) continue;
-        addIfAllowed(props.rxcui, props.name, props.tty);
+      for (const item of resolvedList) {
+        if (item.failed) {
+          partialFailure = true;
+        }
+        if (!item.props) continue;
+        addIfAllowed(item.props.rxcui, item.props.name, item.props.tty);
       }
     }
   }

@@ -5,6 +5,9 @@ const BASE_URL = (process.env.RXCROSS_BASE_URL || "https://rxcross.ptgz.dev")
   .replace(/\/+$/, "");
 
 const REQUEST_TIMEOUT_MS = 20_000;
+const REQUIRE_PRESCRI =
+  process.argv.includes("--require-prescri") ||
+  process.env.REQUIRE_PRESCRI?.trim().toLowerCase() === "true";
 
 const VALID_ERROR_CODES = new Set([
   "NOT_FOUND",
@@ -305,6 +308,26 @@ async function run() {
     return `conceptGroups=${groups.length}`;
   });
 
+  await runStep("Upstream RxNorm /approximateTerm schema (no-store)", async () => {
+    const { status, ok, data, url } = await fetchJson(
+      "https://rxnav.nlm.nih.gov/REST/approximateTerm.json?term=warfarin&maxEntries=5"
+    );
+    assert(
+      ok && status === 200,
+      `RxNorm /approximateTerm upstream: expected HTTP 200 from ${url}, got ${status}`
+    );
+    const candidates = data?.approximateGroup?.candidate;
+    assert(
+      Array.isArray(candidates) &&
+        candidates.length > 0 &&
+        candidates.some(
+          (c) => typeof c?.rxcui === "string" && /^\d+$/.test(c.rxcui)
+        ),
+      "RxNorm /approximateTerm upstream: missing expected approximateGroup.candidate entries"
+    );
+    return `candidates=${candidates.length}`;
+  });
+
   await runStep("Upstream openFDA schema (no-store)", async () => {
     const apiKey = process.env.OPENFDA_API_KEY?.trim();
     const keyQuery = apiKey ? `&api_key=${encodeURIComponent(apiKey)}` : "";
@@ -440,6 +463,12 @@ async function run() {
       );
 
       return `slug=${prescriProbeSlug}`;
+    });
+  } else if (REQUIRE_PRESCRI) {
+    await runStep("Upstream Prescri schema (required)", async () => {
+      throw new Error(
+        "PRESCRI_API_KEY is not set while --require-prescri / REQUIRE_PRESCRI=true is enabled"
+      );
     });
   } else {
     console.log("SKIP  Upstream Prescri schema (no-store) - PRESCRI_API_KEY not set");

@@ -1,4 +1,4 @@
-import { extractPharmClasses } from "./pharm-classes";
+import { extractPharmClasses, inferEnglishPharmClasses } from "./pharm-classes";
 import { stripSaltSuffix } from "./rxnorm";
 import type { DrugLabelRecord, SelectedDrug } from "./types";
 
@@ -20,6 +20,8 @@ interface OpenFdaLabelResult {
   };
   effective_time?: string;
   drug_interactions?: string[];
+  ask_doctor_or_pharmacist?: string[];
+  do_not_use?: string[];
   warnings?: string[];
   warnings_and_cautions?: string[];
   contraindications?: string[];
@@ -100,17 +102,39 @@ function cleanTextArray(values?: string[]): string[] {
     .filter(Boolean);
 }
 
+function mergeUniqueTextBlocks(primary: string[], secondary: string[]): string[] {
+  if (secondary.length === 0) return primary;
+  if (primary.length === 0) return secondary;
+
+  const seen = new Set(primary.map((entry) => entry.toLowerCase()));
+  const merged = [...primary];
+  for (const entry of secondary) {
+    const key = entry.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(entry);
+    }
+  }
+  return merged;
+}
+
 function scoreClinicalSections(result: OpenFdaLabelResult): {
   searchableCount: number;
+  hasRxInteractions: boolean;
   hasInteractions: boolean;
   totalChars: number;
 } {
-  const interactions = cleanTextArray(result.drug_interactions);
+  const rxInteractions = cleanTextArray(result.drug_interactions);
+  const askDoctorOrPharmacist = cleanTextArray(result.ask_doctor_or_pharmacist);
+  const interactions = mergeUniqueTextBlocks(rxInteractions, askDoctorOrPharmacist);
   const warnings = [
     ...cleanTextArray(result.warnings),
     ...cleanTextArray(result.warnings_and_cautions),
   ];
-  const contraindications = cleanTextArray(result.contraindications);
+  const contraindications = mergeUniqueTextBlocks(
+    cleanTextArray(result.contraindications),
+    cleanTextArray(result.do_not_use)
+  );
   const boxedWarning = cleanTextArray(result.boxed_warning);
 
   const searchableBuckets = [
@@ -133,6 +157,7 @@ function scoreClinicalSections(result: OpenFdaLabelResult): {
 
   return {
     searchableCount,
+    hasRxInteractions: rxInteractions.length > 0,
     hasInteractions: interactions.length > 0,
     totalChars,
   };
@@ -236,7 +261,12 @@ function selectBestOpenFdaResult(
 
   let best: OpenFdaLabelResult | null = null;
   let bestSpec = { exactSingleGenericMatch: -1, singleIngredient: -1, rxcuiMatch: -1 };
-  let bestScore = { searchableCount: -1, hasInteractions: false, totalChars: -1 };
+  let bestScore = {
+    searchableCount: -1,
+    hasRxInteractions: false,
+    hasInteractions: false,
+    totalChars: -1,
+  };
 
   for (const candidate of results) {
     const score = scoreClinicalSections(candidate);
@@ -254,13 +284,13 @@ function selectBestOpenFdaResult(
       (spec.exactSingleGenericMatch === bestSpec.exactSingleGenericMatch &&
         spec.singleIngredient === bestSpec.singleIngredient &&
         spec.rxcuiMatch === bestSpec.rxcuiMatch &&
-        (score.searchableCount > bestScore.searchableCount ||
-          (score.searchableCount === bestScore.searchableCount &&
-            score.hasInteractions &&
-            !bestScore.hasInteractions) ||
-          (score.searchableCount === bestScore.searchableCount &&
-            score.hasInteractions === bestScore.hasInteractions &&
-            score.totalChars > bestScore.totalChars)));
+        ((score.hasRxInteractions && !bestScore.hasRxInteractions) ||
+          (score.hasRxInteractions === bestScore.hasRxInteractions &&
+            ((score.hasInteractions && !bestScore.hasInteractions) ||
+              (score.hasInteractions === bestScore.hasInteractions &&
+                (score.searchableCount > bestScore.searchableCount ||
+                  (score.searchableCount === bestScore.searchableCount &&
+                    score.totalChars > bestScore.totalChars)))))));
 
     if (isBetter) {
       best = candidate;
@@ -447,14 +477,32 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
     );
   }
 
-  const drugInteractions = cleanTextArray(matchedResult.drug_interactions);
+  const drugInteractions = mergeUniqueTextBlocks(
+    cleanTextArray(matchedResult.drug_interactions),
+    cleanTextArray(matchedResult.ask_doctor_or_pharmacist)
+  );
   const warnings = [
     ...cleanTextArray(matchedResult.warnings),
     ...cleanTextArray(matchedResult.warnings_and_cautions),
   ];
-  const contraindications = cleanTextArray(matchedResult.contraindications);
+  const contraindications = mergeUniqueTextBlocks(
+    cleanTextArray(matchedResult.contraindications),
+    cleanTextArray(matchedResult.do_not_use)
+  );
   const boxedWarning = cleanTextArray(matchedResult.boxed_warning);
   const adverseReactions = cleanTextArray(matchedResult.adverse_reactions);
+  const genericNames = matchedResult.openfda?.generic_name ?? [];
+  const rawPharmClasses = extractPharmClasses(
+    matchedResult.openfda?.pharm_class_epc
+  );
+  const inferredPharmClasses = inferEnglishPharmClasses(
+    [drug.name, drug.normalizedName, ...genericNames],
+    rawPharmClasses
+  );
+  const pharmClasses = extractPharmClasses([
+    ...rawPharmClasses,
+    ...inferredPharmClasses,
+  ]);
   const setId = matchedResult.set_id?.trim() || null;
   const dailyMedUrl = setId
     ? `https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=${encodeURIComponent(setId)}`
@@ -464,9 +512,9 @@ export async function fetchOpenFdaLabel(drug: SelectedDrug): Promise<DrugLabelRe
     queryName: drug.name,
     rxcui: drug.rxcui,
     found: true,
-    genericNames: matchedResult.openfda?.generic_name ?? [],
+    genericNames,
     brandNames: matchedResult.openfda?.brand_name ?? [],
-    pharmClasses: extractPharmClasses(matchedResult.openfda?.pharm_class_epc),
+    pharmClasses,
     setId,
     dailyMedUrl,
     manufacturer: matchedResult.openfda?.manufacturer_name?.[0],

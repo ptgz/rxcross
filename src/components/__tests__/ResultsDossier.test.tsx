@@ -340,4 +340,98 @@ describe("ResultsDossier", () => {
     expect(screen.getAllByText("Shared additive risk")).toHaveLength(2);
     expect(screen.queryByText("Cross-sensitivity / history")).toBeNull();
   });
+
+  it("does NOT render the '0 mentions found' banner when all pairs are incomplete_data, but renders it when a pair completes with no_mention_found", () => {
+    const incompleteOnly: CheckInteractionsResponse = {
+      region: "us",
+      checkedAt: "2026-12-18T10:00:00.000Z",
+      drugs: [
+        {
+          rxcui: "",
+          name: "Dipyrone",
+          normalizedName: "dipyrone",
+          foundInOpenFda: false,
+          genericNames: [],
+          brandNames: [],
+          pharmClasses: [],
+          setId: null,
+          dailyMedUrl: null,
+          hasBoxedWarning: false,
+          boxedWarningExcerpt: null,
+          errorCode: "NOT_FOUND",
+          errorMessage: 'No structured FDA drug label found in openFDA for "Dipyrone".',
+        },
+        {
+          rxcui: "5640",
+          name: "Ibuprofen",
+          normalizedName: "ibuprofen",
+          foundInOpenFda: true,
+          genericNames: ["IBUPROFEN"],
+          brandNames: ["ADVIL"],
+          pharmClasses: ["Nonsteroidal Anti-inflammatory Drug"],
+          setId: "set-ibuprofen",
+          dailyMedUrl: null,
+          hasBoxedWarning: false,
+          boxedWarningExcerpt: null,
+        },
+      ],
+      pairs: [
+        {
+          pairId: "dipyrone__5640",
+          drugA: { rxcui: "", name: "Dipyrone", normalizedName: "dipyrone" },
+          drugB: { rxcui: "5640", name: "Ibuprofen", normalizedName: "ibuprofen" },
+          status: "incomplete_data",
+          matchType: "none",
+          matches: [],
+          missingLabels: ["Dipyrone"],
+        },
+      ],
+      summary: {
+        totalDrugs: 2,
+        totalPairs: 1,
+        pairsWithMentions: 0,
+        directMentionPairs: 0,
+        classMentionPairs: 0,
+        sharedRiskPairs: 0,
+        crossSensitivityPairs: 0,
+        drugsWithBoxedWarning: 0,
+        drugsNotFound: 1,
+        rateLimited: false,
+      },
+    };
+
+    const { rerender } = render(<ResultsDossier report={incompleteOnly} />);
+    expect(
+      screen.queryByText(/0 mentions found in the queried label sections/i)
+    ).toBeNull();
+
+    const completedNoMention: CheckInteractionsResponse = {
+      ...incompleteOnly,
+      drugs: [
+        {
+          ...incompleteOnly.drugs[0],
+          foundInOpenFda: true,
+          errorCode: undefined,
+          errorMessage: undefined,
+        },
+        incompleteOnly.drugs[1],
+      ],
+      pairs: [
+        {
+          ...incompleteOnly.pairs[0],
+          status: "no_mention_found",
+          missingLabels: [],
+        },
+      ],
+      summary: {
+        ...incompleteOnly.summary,
+        drugsNotFound: 0,
+      },
+    };
+
+    rerender(<ResultsDossier report={completedNoMention} />);
+    expect(
+      screen.getByText(/0 mentions found in the queried label sections/i)
+    ).toBeTruthy();
+  });
 });

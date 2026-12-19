@@ -850,5 +850,155 @@ describe("matching engine", () => {
       expect(report.sectionTexts?.[keyB!]).toContain("QT prolongation");
       expect(Object.keys(report.sectionTexts ?? {})).toHaveLength(2);
     });
+
+    it("strips high-frequency BR salt prefixes/suffixes (Bissulfato de Clopidogrel, Carbonato de Lítio, Hemitartarato de Zolpidem, Esomeprazol Magnésico)", () => {
+      const clopidogrel = makeDrug("Bissulfato de Clopidogrel", {
+        rxcui: "",
+        slug: "bissulfato-de-clopidogrel",
+        normalizedName: "bissulfato de clopidogrel",
+      });
+      const omeprazol = makeDrug("Omeprazol", {
+        rxcui: "",
+        slug: "omeprazol",
+        normalizedName: "omeprazol",
+      });
+      const litio = makeDrug("Carbonato de Lítio", {
+        rxcui: "",
+        slug: "carbonato-de-litio",
+        normalizedName: "carbonato de lítio",
+      });
+      const ibuprofeno = makeDrug("Ibuprofeno", {
+        rxcui: "",
+        slug: "ibuprofeno",
+        normalizedName: "ibuprofeno",
+      });
+      const zolpidem = makeDrug("Hemitartarato de Zolpidem", {
+        rxcui: "",
+        slug: "hemitartarato-de-zolpidem",
+        normalizedName: "hemitartarato de zolpidem",
+      });
+      const esomeprazol = makeDrug("Esomeprazol Magnésico", {
+        rxcui: "",
+        slug: "esomeprazol-magnesico",
+        normalizedName: "esomeprazol magnésico",
+      });
+
+      const clopReport = buildInteractionReport(
+        [clopidogrel, omeprazol],
+        [
+          makeLabel(clopidogrel),
+          makeLabel(omeprazol, {
+            drug_interactions: [
+              "Evitar uso concomitante com clopidogrel devido à redução da ativação pela CYP2C19.",
+            ],
+          }),
+        ],
+        "br"
+      );
+      expect(clopReport.pairs[0].matchType).toBe("direct");
+      expect(clopReport.pairs[0].matches[0]?.primaryMatchedTerm.toLowerCase()).toBe(
+        "clopidogrel"
+      );
+
+      const litioReport = buildInteractionReport(
+        [litio, ibuprofeno],
+        [
+          makeLabel(litio),
+          makeLabel(ibuprofeno, {
+            drug_interactions: [
+              "AINEs podem elevar os níveis plasmáticos de lítio e aumentar o risco de toxicidade.",
+            ],
+          }),
+        ],
+        "br"
+      );
+      expect(litioReport.pairs[0].matchType).toBe("direct");
+
+      const zolpidemEsomepReport = buildInteractionReport(
+        [zolpidem, esomeprazol],
+        [
+          makeLabel(zolpidem, {
+            drug_interactions: [
+              "Monitorar pacientes utilizando esomeprazol concomitantemente.",
+            ],
+          }),
+          makeLabel(esomeprazol, {
+            drug_interactions: [
+              "Coadministração com zolpidem foi avaliada em estudos clínicos.",
+            ],
+          }),
+        ],
+        "br"
+      );
+      expect(zolpidemEsomepReport.pairs[0].matchType).toBe("direct");
+      expect(zolpidemEsomepReport.pairs[0].matches).toHaveLength(2);
+    });
+
+    it("keeps allergy-only clause classified as cross_sensitivity even when a separate earlier clause in the excerpt says concomitant", () => {
+      const clarithromycin = makeDrug("Clarithromycin");
+      const ibuprofen = makeDrug("Ibuprofen");
+      const text =
+        "4.1 Concomitant use with strong CYP3A4 inhibitors is contraindicated. 4.2 Contraindicated in patients with hypersensitivity to ibuprofen.";
+
+      const report = buildInteractionReport(
+        [clarithromycin, ibuprofen],
+        [
+          makeLabel(clarithromycin, { contraindications: [text] }),
+          makeLabel(ibuprofen),
+        ],
+        "us"
+      );
+
+      expect(report.pairs[0].matchType).toBe("cross_sensitivity");
+      expect(report.pairs[0].matches[0]?.matchType).toBe("cross_sensitivity");
+    });
+
+    it("penalizes explicit non-interaction PK study excerpts below actionable interaction warnings in scoreDirectMatchExcerpt", () => {
+      const negativePkExcerpt =
+        "Coadministration with clarithromycin showed no clinically significant pharmacokinetic interaction and did not alter the pharmacokinetics of the study drug.";
+      const negativePkPtExcerpt =
+        "O uso concomitante não apresentou interação clinicamente significativa e não alterou a farmacocinética do fármaco.";
+      const actionableExcerpt =
+        "Concomitant use with clarithromycin increases drug concentrations and the risk of toxicity.";
+
+      expect(scoreDirectMatchExcerpt(negativePkExcerpt)).toBeLessThan(0);
+      expect(scoreDirectMatchExcerpt(negativePkPtExcerpt)).toBeLessThan(0);
+      expect(scoreDirectMatchExcerpt(actionableExcerpt)).toBeGreaterThan(
+        scoreDirectMatchExcerpt(negativePkExcerpt)
+      );
+
+      const deduped = deduplicateDirectMatches([
+        {
+          sourceDrugName: "DrugA",
+          targetDrugName: "Clarithromycin",
+          matchType: "direct",
+          primaryMatchedTerm: "clarithromycin",
+          section: "drug_interactions",
+          sectionCategory: "interaction",
+          sectionLabel: "Drug Interactions",
+          excerpt: negativePkExcerpt,
+          fullSectionText: `${negativePkExcerpt} ${actionableExcerpt}`,
+          matchedTerms: ["clarithromycin"],
+          sourceDailyMedUrl: null,
+        },
+        {
+          sourceDrugName: "DrugA",
+          targetDrugName: "Clarithromycin",
+          matchType: "direct",
+          primaryMatchedTerm: "clarithromycin",
+          section: "drug_interactions",
+          sectionCategory: "interaction",
+          sectionLabel: "Drug Interactions",
+          excerpt: actionableExcerpt,
+          fullSectionText: `${negativePkExcerpt} ${actionableExcerpt}`,
+          matchedTerms: ["clarithromycin"],
+          sourceDailyMedUrl: null,
+        },
+      ]);
+
+      expect(deduped).toHaveLength(1);
+      expect(deduped[0].excerpt).toBe(actionableExcerpt);
+      expect(deduped[0].additionalMentions).toBe(1);
+    });
   });
 });

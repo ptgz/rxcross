@@ -284,4 +284,40 @@ describe("RxNorm client (searchRxNormDrugs)", () => {
     );
     expect(stripSaltSuffix("omeprazole magnesium")).toBe("omeprazole");
   });
+
+  it("sets partialFailure when any /properties.json lookup fails or times out", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/drugs.json")) {
+        return Promise.resolve(
+          jsonResponse({ drugGroup: { conceptGroup: [] } })
+        );
+      }
+      if (url.includes("/approximateTerm.json")) {
+        return Promise.resolve(
+          jsonResponse({
+            approximateGroup: {
+              candidate: [{ rxcui: "9001" }, { rxcui: "9002" }],
+            },
+          })
+        );
+      }
+      if (url.includes("/rxcui/9001/properties.json")) {
+        return Promise.resolve(new Response(null, { status: 503 }));
+      }
+      if (url.includes("/rxcui/9002/properties.json")) {
+        return Promise.resolve(
+          jsonResponse({
+            properties: { rxcui: "9002", name: "warfarin", tty: "IN" },
+          })
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const meta = await searchRxNormDrugsWithMeta("warfarin");
+    expect(meta.partialFailure).toBe(true);
+    expect(meta.suggestions.map((r) => r.normalizedName)).toEqual(["warfarin"]);
+  });
 });

@@ -457,4 +457,42 @@ describe("prescri client (searchPrescriDrugs)", () => {
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("NOT_FOUND");
   });
+
+  it("stops sequential fallback calls once the shared 10s timeout budget is exhausted", async () => {
+    let now = 2_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+
+    const fetchMock = vi.fn().mockImplementation(async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/bulas/")) {
+        // Initial /bulas lookup takes 6s (leaving 4s budget)
+        now += 6_000;
+        return new Response(null, { status: 404 });
+      }
+      // /busca takes 5s, exhausting the shared 10s budget before retry /bulas
+      now += 5_000;
+      return new Response(
+        JSON.stringify({
+          resultados: [
+            {
+              tipo: "principio_ativo",
+              titulo: "Varfarina",
+              slug: "varfarina-sodica",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchPrescriBula(sampleDrug);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(timeoutSpy).toHaveBeenNthCalledWith(1, 8_000);
+    expect(timeoutSpy).toHaveBeenNthCalledWith(2, 4_000);
+    expect(record.found).toBe(false);
+    expect(record.errorCode).toBe("UPSTREAM_ERROR");
+  });
 });

@@ -107,6 +107,8 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
     matchPatterns: [
       "selective serotonin reuptake inhibitor",
       "selective serotonin reuptake inhibitors",
+      "serotonin reuptake inhibitor",
+      "serotonin reuptake inhibitors",
       "inibidor seletivo da recaptacao de serotonina",
       "inibidores seletivos da recaptacao de serotonina",
       "isrs",
@@ -532,6 +534,8 @@ const PHARM_CLASS_SYNONYMS: SynonymRule[] = [
       "anticoagulants",
       "vitamin k antagonist",
       "vitamin k antagonists",
+      "factor xa inhibitor",
+      "factor xa inhibitors",
       "anticoagulante",
       "anticoagulantes",
       "antagonista da vitamina k",
@@ -711,6 +715,41 @@ export function inferPortuguesePharmClasses(names: string[]): string[] {
     );
     if (matched) {
       inferred.add(rule.ptClassName);
+    }
+  }
+
+  return Array.from(inferred);
+}
+
+/**
+ * Infers well-known pharmacological classes from an English active ingredient name
+ * when the openFDA response omits or has incomplete `openfda.pharm_class_epc` metadata.
+ * When `existingClasses` is supplied, skips rules already represented by an existing EPC.
+ */
+export function inferEnglishPharmClasses(
+  names: string[],
+  existingClasses: string[] = []
+): string[] {
+  const inferred = new Set<string>();
+  const foldedNames = names
+    .map((n) => foldDiacritics(n).toLowerCase().trim())
+    .filter(Boolean);
+  const foldedExisting = existingClasses
+    .map((c) => foldDiacritics(c).toLowerCase().trim())
+    .filter(Boolean);
+
+  for (const rule of PHARM_CLASS_SYNONYMS) {
+    if (!rule.enDrugRoots || rule.enDrugRoots.length === 0) continue;
+    const alreadyCovered = foldedExisting.some((cls) =>
+      rule.matchPatterns.some((pattern) => matchesDrugRoot(cls, pattern))
+    );
+    if (alreadyCovered) continue;
+
+    const matched = foldedNames.some((name) =>
+      rule.enDrugRoots!.some((root) => matchesDrugRoot(name, root))
+    );
+    if (matched) {
+      inferred.add(rule.enClassName);
     }
   }
 

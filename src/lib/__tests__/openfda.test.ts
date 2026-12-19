@@ -556,4 +556,285 @@ describe("openFDA client (fetchOpenFdaLabel)", () => {
       "LOSARTAN POTASSIUM AND HYDROCHLOROTHIAZIDE",
     ]);
   });
+
+  it("infers English pharmClasses when openfda.pharm_class_epc is absent or incomplete (real openFDA payloads)", async () => {
+    const escitalopramDrug: SelectedDrug = {
+      rxcui: "321988",
+      name: "Escitalopram",
+      normalizedName: "escitalopram",
+    };
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              set_id: "esc-no-epc",
+              openfda: {
+                generic_name: ["ESCITALOPRAM"],
+              },
+              drug_interactions: ["Monitor bleeding risk with NSAIDs."],
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const escRecord = await fetchOpenFdaLabel(escitalopramDrug);
+    expect(escRecord.found).toBe(true);
+    expect(escRecord.pharmClasses).toEqual(["SSRI"]);
+
+    // Incomplete EPC (e.g. combo/repackaged label carrying only Thiazide Diuretic) still infers ACE Inhibitor
+    const lisinoprilDrug: SelectedDrug = {
+      rxcui: "29046",
+      name: "Lisinopril",
+      normalizedName: "lisinopril",
+    };
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              set_id: "lisinopril-incomplete-epc",
+              openfda: {
+                generic_name: ["LISINOPRIL"],
+                pharm_class_epc: ["Thiazide Diuretic [EPC]"],
+              },
+              drug_interactions: ["Avoid concomitant NSAIDs."],
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+
+    const lisinoprilRecord = await fetchOpenFdaLabel(lisinoprilDrug);
+    expect(lisinoprilRecord.pharmClasses).toEqual([
+      "Thiazide Diuretic",
+      "ACE Inhibitor",
+    ]);
+  });
+
+  it("extracts OTC ask_doctor_or_pharmacist and do_not_use fields and prefers interaction-rich labels over warnings-only", async () => {
+    const acetaminophenDrug: SelectedDrug = {
+      rxcui: "161",
+      name: "Acetaminophen",
+      normalizedName: "acetaminophen",
+    };
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              set_id: "warnings-only-otc",
+              openfda: { generic_name: ["ACETAMINOPHEN"] },
+              warnings: [
+                "Warnings Liver warning: severe liver damage may occur if you take more than 4,000 mg in 24 hours. ".repeat(
+                  4
+                ),
+              ],
+            },
+            {
+              set_id: "drug-facts-otc",
+              openfda: { generic_name: ["ACETAMINOPHEN"] },
+              warnings: ["Liver warning: severe liver damage may occur."],
+              ask_doctor_or_pharmacist: [
+                "Ask a doctor or pharmacist before use if you are taking the blood thinning drug warfarin.",
+              ],
+              do_not_use: [
+                "Do not use if you are allergic to acetaminophen.",
+              ],
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const acetaRecord = await fetchOpenFdaLabel(acetaminophenDrug);
+    expect(acetaRecord.found).toBe(true);
+    expect(acetaRecord.setId).toBe("drug-facts-otc");
+    expect(acetaRecord.sections.drug_interactions).toEqual([
+      "Ask a doctor or pharmacist before use if you are taking the blood thinning drug warfarin.",
+    ]);
+    expect(acetaRecord.sections.contraindications).toEqual([
+      "Do not use if you are allergic to acetaminophen.",
+    ]);
+
+    // End-to-end: Acetaminophen OTC + Warfarin detects direct mention in ask_doctor_or_pharmacist
+    const report = buildInteractionReport(
+      [acetaminophenDrug, warfarinDrug],
+      [
+        acetaRecord,
+        {
+          queryName: "Warfarin",
+          rxcui: "11289",
+          found: true,
+          genericNames: ["WARFARIN"],
+          brandNames: [],
+          pharmClasses: ["Anticoagulant"],
+          setId: "warfarin-set",
+          dailyMedUrl: null,
+          hasBoxedWarning: true,
+          boxedWarningText: "Bleeding risk.",
+          sections: {
+            drug_interactions: [],
+            warnings: [],
+            contraindications: [],
+            boxed_warning: ["Bleeding risk."],
+          },
+        },
+      ],
+      "us"
+    );
+    expect(report.pairs[0].status).toBe("mention_found");
+    expect(report.pairs[0].matchType).toBe("direct");
+    expect(report.pairs[0].matches[0]?.sourceDrugName).toBe("Acetaminophen");
+    expect(report.pairs[0].matches[0]?.excerpt).toContain("warfarin");
+
+    // Prefers Rx drug_interactions over OTC ask_doctor_or_pharmacist when both exist
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              set_id: "otc-only",
+              openfda: { generic_name: ["IBUPROFEN"] },
+              ask_doctor_or_pharmacist: ["Ask a doctor if taking warfarin."],
+              warnings: ["Stomach bleeding warning."],
+            },
+            {
+              set_id: "rx-full",
+              openfda: { generic_name: ["IBUPROFEN"] },
+              drug_interactions: ["Concomitant warfarin increases GI bleeding."],
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+
+    const ibuRecord = await fetchOpenFdaLabel({
+      rxcui: "5640",
+      name: "Ibuprofen",
+      normalizedName: "ibuprofen",
+    });
+    expect(ibuRecord.setId).toBe("rx-full");
+  });
+
+  it("expands real openFDA EPC strings Serotonin Reuptake Inhibitor and Factor Xa Inhibitor", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "fluoxetine-real-epc",
+                openfda: {
+                  generic_name: ["FLUOXETINE"],
+                  pharm_class_epc: ["Serotonin Reuptake Inhibitor [EPC]"],
+                },
+                drug_interactions: ["Avoid MAOIs."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_id: "rivaroxaban-real-epc",
+                openfda: {
+                  generic_name: ["RIVAROXABAN"],
+                  pharm_class_epc: ["Factor Xa Inhibitor [EPC]"],
+                },
+                drug_interactions: ["Bleeding risk with NSAIDs."],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const fluoxetineRecord = await fetchOpenFdaLabel({
+      rxcui: "4493",
+      name: "Fluoxetine",
+      normalizedName: "fluoxetine",
+    });
+    const rivaroxabanRecord = await fetchOpenFdaLabel({
+      rxcui: "1114195",
+      name: "Rivaroxaban",
+      normalizedName: "rivaroxaban",
+    });
+
+    // No redundant duplicate "SSRI" or "Anticoagulant" appended when EPC already maps to the rule
+    expect(fluoxetineRecord.pharmClasses).toEqual([
+      "Serotonin Reuptake Inhibitor",
+    ]);
+    expect(rivaroxabanRecord.pharmClasses).toEqual(["Factor Xa Inhibitor"]);
+
+    const ibuprofenLabel = {
+      queryName: "Ibuprofen",
+      rxcui: "5640",
+      found: true,
+      genericNames: ["IBUPROFEN"],
+      brandNames: [],
+      pharmClasses: ["Nonsteroidal Anti-inflammatory Drug"],
+      setId: "ibu-set",
+      dailyMedUrl: null,
+      hasBoxedWarning: false,
+      boxedWarningText: null,
+      sections: {
+        drug_interactions: [
+          "Concomitant use of SSRIs or anticoagulants increases bleeding risk.",
+        ],
+        warnings: [],
+        contraindications: [],
+        boxed_warning: [],
+      },
+    };
+    const ibuDrug: SelectedDrug = {
+      rxcui: "5640",
+      name: "Ibuprofen",
+      normalizedName: "ibuprofen",
+    };
+
+    const ssriReport = buildInteractionReport(
+      [
+        { rxcui: "4493", name: "Fluoxetine", normalizedName: "fluoxetine" },
+        ibuDrug,
+      ],
+      [fluoxetineRecord, ibuprofenLabel],
+      "us"
+    );
+    expect(
+      ssriReport.pairs[0].matches.some(
+        (m) => m.matchType === "class" && m.primaryMatchedTerm === "SSRIs"
+      )
+    ).toBe(true);
+
+    const xaReport = buildInteractionReport(
+      [
+        { rxcui: "1114195", name: "Rivaroxaban", normalizedName: "rivaroxaban" },
+        ibuDrug,
+      ],
+      [rivaroxabanRecord, ibuprofenLabel],
+      "us"
+    );
+    expect(
+      xaReport.pairs[0].matches.some(
+        (m) =>
+          m.matchType === "class" && m.primaryMatchedTerm === "anticoagulants"
+      )
+    ).toBe(true);
+  });
 });

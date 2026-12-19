@@ -27,4 +27,5 @@ jobs:
           RXCROSS_BASE_URL: ${{ vars.RXCROSS_BASE_URL }}
           OPENFDA_API_KEY: ${{ secrets.OPENFDA_API_KEY }}
           PRESCRI_API_KEY: ${{ secrets.PRESCRI_API_KEY }}
+          REQUIRE_PRESCRI: "true"
         run: node scripts/check-contracts.mjs

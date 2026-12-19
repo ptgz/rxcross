@@ -939,7 +939,9 @@ export function ResultsDossier({
           {t.pairwiseHeading}
         </h3>
 
-        {report.summary.totalPairs > 0 && report.summary.pairsWithMentions === 0 && (
+        {report.summary.totalPairs > 0 &&
+          report.summary.pairsWithMentions === 0 &&
+          report.pairs.some((pair) => pair.status === "no_mention_found") && (
           <div
             role="status"
             className="print-card rounded-md border border-border bg-paper/70 px-4 py-3 text-sm text-ink print:bg-white"

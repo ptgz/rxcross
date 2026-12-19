@@ -147,6 +147,33 @@ const CLINICAL_INTERACTION_CUE_REGEX = new RegExp(
 const HIGHLIGHTS_CROSS_REF_REGEX = /\(\s*\d+(?:\.\d+)+\s*\)/g;
 const BULLET_MARKER_REGEX = /[•▪◦]/g;
 
+const NON_INTERACTION_STUDY_PATTERNS = [
+  // EN
+  "no clinically significant",
+  "no clinically relevant",
+  "no significant (?:drug )?interaction",
+  "no significant pharmacokinetic",
+  "no effect on the pharmacokinetics",
+  "did not (?:significantly |clinically )?(?:alter|affect|change|increase|decrease) the pharmacokinetics",
+  "does not (?:significantly |clinically )?(?:alter|affect|change|increase|decrease) the pharmacokinetics",
+  "did not (?:significantly |clinically )?interact with",
+  "does not (?:significantly |clinically )?interact with",
+  // PT-BR (diacritic-folded)
+  "sem interacao clinicamente significativa",
+  "sem interacao clinicamente relevante",
+  "sem alteracao clinicamente significativa",
+  "sem alteracao clinicamente relevante",
+  "nao alterou (?:significativamente )?a farmacocinetica",
+  "nao altera (?:significativamente )?a farmacocinetica",
+  "nao houve interacao clinicamente significativa",
+  "nao apresentou interacao clinicamente significativa",
+];
+
+const NON_INTERACTION_STUDY_REGEX = new RegExp(
+  `(?<![a-z0-9])(?:${NON_INTERACTION_STUDY_PATTERNS.join("|")})(?![a-z0-9])`,
+  "gi"
+);
+
 function getCleanedExcerptLength(excerpt: string): number {
   return excerpt
     .replace(/^[….\s]+|[….\s]+$/g, "")
@@ -188,6 +215,14 @@ export function scoreDirectMatchExcerpt(excerpt: string): number {
   const bulletCount = (excerpt.match(BULLET_MARKER_REGEX) ?? []).length;
   if (bulletCount >= 2) {
     score -= 6 + (bulletCount - 2) * 2;
+  }
+
+  // Penalize explicit non-interaction clinical pharmacology statements so actionable warnings rank higher
+  const nonInteractionCount = (
+    folded.match(NON_INTERACTION_STUDY_REGEX) ?? []
+  ).length;
+  if (nonInteractionCount > 0) {
+    score -= 18 + (nonInteractionCount - 1) * 6;
   }
 
   return score;
@@ -467,9 +502,11 @@ export const PT_SALT_PREFIXES = [
   "oxalato de ",
   "maleato de ",
   "sulfato de ",
+  "bissulfato de ",
   "mesilato de ",
   "besilato de ",
   "tartarato de ",
+  "hemitartarato de ",
   "succinato de ",
   "fosfato de ",
   "acetato de ",
@@ -480,6 +517,7 @@ export const PT_SALT_PREFIXES = [
   "nitrato de ",
   "gluconato de ",
   "lactato de ",
+  "carbonato de ",
   "dicloridrato de ",
 ];
 
@@ -490,6 +528,8 @@ const PT_SALT_SUFFIXES = new Set([
   "potassico",
   "calcica",
   "calcico",
+  "magnesica",
+  "magnesico",
   "monoidratada",
   "monoidratado",
   "di-hidratada",
@@ -733,7 +773,6 @@ export function findDirectionalMatches(
 
         const matchType: ExcerptMatchType =
           isContraindicationOrWarning &&
-          !hasConcomitantCue(item.excerpt) &&
           hasCrossSensitivityCue(item.contextWindow)
             ? "cross_sensitivity"
             : "direct";
@@ -765,7 +804,6 @@ export function findDirectionalMatches(
 
         const matchType: ExcerptMatchType =
           isContraindicationOrWarning &&
-          !hasConcomitantCue(item.excerpt) &&
           hasCrossSensitivityCue(item.contextWindow)
             ? "cross_sensitivity"
             : "class";

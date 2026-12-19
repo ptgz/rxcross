@@ -15,6 +15,7 @@ import type {
 const PRESCRI_BASE_URL = "https://remedios.prescri.com.br/api/public/v1";
 const CACHE_TTL_SECONDS = 86400 * 7;
 const FETCH_TIMEOUT_MS = 8000;
+const TOTAL_FETCH_BUDGET_MS = 10_000;
 
 export type PrescriErrorCode =
   | "MISSING_API_KEY"
@@ -357,7 +358,10 @@ function extractSearchCandidateItems(payload: unknown): Record<string, unknown>[
  * Searches Brazilian ANVISA medications/active ingredients via Prescri Public API.
  * Rate-limit friendly: requires >= 3 characters and caches responses for 7 days.
  */
-export async function searchPrescriDrugs(query: string): Promise<DrugSuggestion[]> {
+export async function searchPrescriDrugs(
+  query: string,
+  timeoutMs: number = FETCH_TIMEOUT_MS
+): Promise<DrugSuggestion[]> {
   const normalizedQuery = query.trim().toLowerCase();
   if (normalizedQuery.length < 3) {
     return [];
@@ -379,7 +383,7 @@ export async function searchPrescriDrugs(query: string): Promise<DrugSuggestion[
       "x-api-key": apiKey,
     },
     next: { revalidate: CACHE_TTL_SECONDS },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (response.status === 429) {
@@ -600,7 +604,8 @@ function emptyLabelRecord(
 
 async function requestBulaBySlug(
   slug: string,
-  apiKey: string
+  apiKey: string,
+  timeoutMs: number = FETCH_TIMEOUT_MS
 ): Promise<{ status: number; data: unknown | null }> {
   const normalizedSlug = slug.trim().toLowerCase();
   if (!/^[a-z0-9_-]+$/.test(normalizedSlug)) {
@@ -613,7 +618,7 @@ async function requestBulaBySlug(
       "x-api-key": apiKey,
     },
     next: { revalidate: CACHE_TTL_SECONDS },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (response.status === 404) {
@@ -709,13 +714,33 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
     );
   }
 
+  const deadline = Date.now() + TOTAL_FETCH_BUDGET_MS;
   let resolvedSlug = drug.slug?.trim() || slugifyPortuguese(drug.normalizedName || drug.name);
   let payload: unknown | null = null;
   let lastStatus = 404;
 
+  const getRemainingTimeoutMs = (): number | null => {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) return null;
+    return Math.min(FETCH_TIMEOUT_MS, remainingMs);
+  };
+
   try {
     if (resolvedSlug) {
-      const initial = await requestBulaBySlug(resolvedSlug, apiKey);
+      const initialTimeoutMs = getRemainingTimeoutMs();
+      if (initialTimeoutMs === null) {
+        return emptyLabelRecord(
+          drug,
+          "UPSTREAM_ERROR",
+          `Prescri ANVISA API timed out while querying ${drug.name}.`
+        );
+      }
+
+      const initial = await requestBulaBySlug(
+        resolvedSlug,
+        apiKey,
+        initialTimeoutMs
+      );
       lastStatus = initial.status;
       payload = initial.data;
 
@@ -730,12 +755,37 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
 
     // Fallback: resolve canonical slug via /busca if direct slug lookup returned 404
     if (!payload && lastStatus === 404) {
-      const candidates = await searchPrescriDrugs(drug.name || drug.normalizedName);
+      const searchTimeoutMs = getRemainingTimeoutMs();
+      if (searchTimeoutMs === null) {
+        return emptyLabelRecord(
+          drug,
+          "UPSTREAM_ERROR",
+          `Prescri ANVISA API timed out while querying ${drug.name}.`
+        );
+      }
+
+      const candidates = await searchPrescriDrugs(
+        drug.name || drug.normalizedName,
+        searchTimeoutMs
+      );
       const matchedCandidate = pickMatchingPrescriCandidate(drug, candidates);
       const fallbackSlug = matchedCandidate?.slug;
       if (fallbackSlug && fallbackSlug !== resolvedSlug) {
+        const retryTimeoutMs = getRemainingTimeoutMs();
+        if (retryTimeoutMs === null) {
+          return emptyLabelRecord(
+            drug,
+            "UPSTREAM_ERROR",
+            `Prescri ANVISA API timed out while querying ${drug.name}.`
+          );
+        }
+
         resolvedSlug = fallbackSlug;
-        const retry = await requestBulaBySlug(resolvedSlug, apiKey);
+        const retry = await requestBulaBySlug(
+          resolvedSlug,
+          apiKey,
+          retryTimeoutMs
+        );
         lastStatus = retry.status;
         payload = retry.data;
 

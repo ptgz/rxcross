@@ -851,4 +851,99 @@ describe("fetchPrescriBula presentation-slug fallback", () => {
     expect(record.found).toBe(false);
     expect(record.errorCode).toBe("UPSTREAM_ERROR");
   });
+
+  it("skips multiple empty-shell 200 bula candidates from /busca until a populated salt variant is found", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith("/bulas/varfarina")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              dados: {
+                principio: { nome: "varfarina" },
+                tem_conteudo: false,
+                bula_fonte: null,
+                secoes: [],
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      if (url.includes("/busca?q=varfarina")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              resultados: [
+                { tipo: "principio_ativo", titulo: "varfarina", slug: "varfarina" },
+                {
+                  tipo: "principio_ativo",
+                  titulo: "varfarina sódica cristalina",
+                  slug: "varfarina-sodica-cristalina",
+                },
+                {
+                  tipo: "principio_ativo",
+                  titulo: "varfarina sódica",
+                  slug: "varfarina-sodica",
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      if (url.endsWith("/bulas/varfarina-sodica-cristalina")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              dados: {
+                principio: { nome: "varfarina sódica cristalina" },
+                tem_conteudo: false,
+                bula_fonte: null,
+                secoes: [],
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      if (url.endsWith("/bulas/varfarina-sodica")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              dados: {
+                principio: { nome: "varfarina sódica" },
+                tem_conteudo: true,
+                bula_fonte: { medicamento_nome: "MAREVAN" },
+                secoes: [
+                  {
+                    codigo: "INTERACOES",
+                    texto: "A atividade da varfarina pode ser potencializada por antibióticos.",
+                  },
+                ],
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const record = await fetchPrescriBula(sampleDrug);
+
+    expect(record.found).toBe(true);
+    expect(record.slug).toBe("varfarina-sodica");
+    expect(record.genericNames).toEqual(["varfarina sódica"]);
+    expect(record.brandNames).toEqual(["MAREVAN"]);
+    expect(record.sections.drug_interactions).toEqual([
+      "A atividade da varfarina pode ser potencializada por antibióticos.",
+    ]);
+    // Verify raw /bulas fetches use cache: no-store so empty 200 shells are never pinned
+    const bulaCall = fetchMock.mock.calls.find(([u]) =>
+      String(u).includes("/bulas/varfarina")
+    );
+    expect((bulaCall?.[1] as RequestInit | undefined)?.cache).toBe("no-store");
+  });
 });

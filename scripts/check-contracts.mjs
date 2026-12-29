@@ -495,7 +495,7 @@ async function run() {
 
   if (process.env.PRESCRI_API_KEY?.trim()) {
     const prescriApiKey = process.env.PRESCRI_API_KEY.trim();
-    let prescriProbeSlug = "varfarina";
+    let prescriProbeSlugs = ["varfarina", "varfarina-sodica"];
 
     await runStep("Upstream Prescri /busca schema (no-store)", async () => {
       const { status, ok, data, url } = await fetchJson(
@@ -542,62 +542,87 @@ async function run() {
         "Prescri upstream /busca: first result missing expected title/active-ingredient field"
       );
 
-      const rawSlug =
-        first.slug ||
-        first.bula_slug ||
-        first.bulaSlug ||
-        first.bula?.slug ||
-        first.url_slug ||
-        first.id;
-      assert(
-        typeof rawSlug === "string" && rawSlug.trim().length > 0,
-        "Prescri upstream /busca: first result missing expected slug field"
-      );
-      if (/^[a-z0-9_-]+$/i.test(rawSlug.trim())) {
-        prescriProbeSlug = rawSlug.trim().toLowerCase();
+      const candidateSlugs = [];
+      for (const item of list) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+        const candidateSlug =
+          item.slug ||
+          item.bula_slug ||
+          item.bulaSlug ||
+          item.bula?.slug ||
+          item.url_slug ||
+          item.id;
+        if (
+          typeof candidateSlug === "string" &&
+          /^[a-z0-9_-]+$/i.test(candidateSlug.trim())
+        ) {
+          const normalized = candidateSlug.trim().toLowerCase();
+          if (!candidateSlugs.includes(normalized)) {
+            candidateSlugs.push(normalized);
+          }
+        }
       }
 
-      return `results=${list.length}, slug=${prescriProbeSlug}`;
+      assert(
+        candidateSlugs.length > 0,
+        "Prescri upstream /busca: search results missing expected slug field"
+      );
+      prescriProbeSlugs = candidateSlugs;
+
+      return `results=${list.length}, slugs=${prescriProbeSlugs.join(",")}`;
     });
 
     await runStep("Upstream Prescri /bulas/{slug} schema (no-store)", async () => {
-      const { status, ok, data, url } = await fetchJson(
-        `https://remedios.prescri.com.br/api/public/v1/bulas/${encodeURIComponent(prescriProbeSlug)}`,
-        {
-          headers: {
-            "x-api-key": prescriApiKey,
-          },
+      let populatedSlug = null;
+      const skippedEmptySlugs = [];
+
+      for (const candidateSlug of prescriProbeSlugs) {
+        const { status, ok, data, url } = await fetchJson(
+          `https://remedios.prescri.com.br/api/public/v1/bulas/${encodeURIComponent(candidateSlug)}`,
+          {
+            headers: {
+              "x-api-key": prescriApiKey,
+            },
+          }
+        );
+        assert(
+          ok && status === 200,
+          `Prescri upstream /bulas: expected HTTP 200 from ${url}, got ${status}`
+        );
+        const bula = data?.dados ?? data?.bula ?? data?.data ?? data;
+        assert(
+          bula && typeof bula === "object" && !Array.isArray(bula),
+          `Prescri upstream /bulas (${candidateSlug}): response must contain a bula object`
+        );
+
+        const hasIdentityField = Boolean(
+          bula.principio?.nome ||
+            bula.principio_ativo ||
+            bula.principioAtivo ||
+            bula.nome ||
+            bula.nome_comercial ||
+            bula.bula_fonte?.medicamento_nome
+        );
+        assert(
+          hasIdentityField,
+          `Prescri upstream /bulas (${candidateSlug}): missing expected drug identity field (principio/nome/bula_fonte)`
+        );
+
+        if (hasNonEmptyClinicalPrescriSection(bula)) {
+          populatedSlug = candidateSlug;
+          break;
         }
-      );
-      assert(
-        ok && status === 200,
-        `Prescri upstream /bulas: expected HTTP 200 from ${url}, got ${status}`
-      );
-      const bula = data?.dados ?? data?.bula ?? data?.data ?? data;
-      assert(
-        bula && typeof bula === "object" && !Array.isArray(bula),
-        "Prescri upstream /bulas: response must contain a bula object"
-      );
+        skippedEmptySlugs.push(candidateSlug);
+      }
 
       assert(
-        hasNonEmptyClinicalPrescriSection(bula),
-        "Prescri upstream /bulas: expected at least one non-empty clinical section (interacoes/contraindicacoes/advertencias/tarja_preta)"
+        populatedSlug !== null,
+        `Prescri upstream /bulas: expected at least one /busca candidate (${prescriProbeSlugs.join(", ")}) to contain a non-empty clinical section (interacoes/contraindicacoes/advertencias/tarja_preta)`
       );
 
-      const hasIdentityField = Boolean(
-        bula.principio?.nome ||
-          bula.principio_ativo ||
-          bula.principioAtivo ||
-          bula.nome ||
-          bula.nome_comercial ||
-          bula.bula_fonte?.medicamento_nome
-      );
-      assert(
-        hasIdentityField,
-        "Prescri upstream /bulas: missing expected drug identity field (principio/nome/bula_fonte)"
-      );
-
-      return `slug=${prescriProbeSlug}`;
+      return skippedEmptySlugs.length > 0
+        ? `slug=${populatedSlug} (skipped empty shells: ${skippedEmptySlugs.join(",")})`
+        : `slug=${populatedSlug}`;
     });
   } else if (REQUIRE_PRESCRI) {
     await runStep("Upstream Prescri schema (required)", async () => {
@@ -655,17 +680,17 @@ async function run() {
   });
 
   await runStep("BR /api/drugs", async () => {
-    const escitalopramSuggestions = await checkDrugsEndpoint("escitalopram", "br");
+    const varfarinaSuggestions = await checkDrugsEndpoint("varfarina", "br");
     const azitromicinaSuggestions = await checkDrugsEndpoint("azitromicina", "br");
 
     brDrugA =
-      escitalopramSuggestions.find((s) => s.normalizedName === "escitalopram") ||
-      escitalopramSuggestions[0];
+      varfarinaSuggestions.find((s) => s.normalizedName === "varfarina") ||
+      varfarinaSuggestions[0];
     brDrugB =
       azitromicinaSuggestions.find((s) => s.normalizedName === "azitromicina") ||
       azitromicinaSuggestions[0];
 
-    return `escitalopram=${escitalopramSuggestions.length}, azitromicina=${azitromicinaSuggestions.length} suggestions`;
+    return `varfarina=${varfarinaSuggestions.length}, azitromicina=${azitromicinaSuggestions.length} suggestions`;
   });
 
   await runStep("US /api/check", async () => {
@@ -729,7 +754,7 @@ async function run() {
     const payload = {
       region: "br",
       drugs: [
-        toCheckDrugInput(brDrugA, "Escitalopram"),
+        toCheckDrugInput(brDrugA, "Varfarina"),
         toCheckDrugInput(brDrugB, "Azitromicina"),
       ],
     };
@@ -761,13 +786,13 @@ async function run() {
     assert(
       data.pairs[0].status === "mention_found" &&
         data.pairs[0].matches.length > 0,
-      `POST /api/check (BR): expected mention_found with matches for Escitalopram + Azitromicina, got status=${data.pairs[0].status}, matches=${data.pairs[0].matches.length}`
+      `POST /api/check (BR): expected mention_found with matches for Varfarina + Azitromicina, got status=${data.pairs[0].status}, matches=${data.pairs[0].matches.length}`
     );
     assert(
       ["direct", "class", "both", "shared_risk"].includes(
         data.pairs[0].matchType
       ),
-      `POST /api/check (BR): expected actionable matchType for Escitalopram + Azitromicina, got ${data.pairs[0].matchType}`
+      `POST /api/check (BR): expected actionable matchType for Varfarina + Azitromicina, got ${data.pairs[0].matchType}`
     );
     assertSectionTextsContract(data, data.pairs[0], "POST /api/check (BR)");
 

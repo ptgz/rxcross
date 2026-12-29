@@ -18,6 +18,7 @@ const PRESCRI_BASE_URL = "https://remedios.prescri.com.br/api/public/v1";
 const CACHE_TTL_SECONDS = 86400 * 7;
 const FETCH_TIMEOUT_MS = 8000;
 const TOTAL_FETCH_BUDGET_MS = 10_000;
+const MAX_FALLBACK_BULA_ATTEMPTS = 3;
 
 export type PrescriErrorCode =
   | "MISSING_API_KEY"
@@ -771,7 +772,7 @@ async function requestBulaBySlug(
       Accept: "application/json",
       "x-api-key": apiKey,
     },
-    next: { revalidate: CACHE_TTL_SECONDS },
+    cache: "no-store",
     signal: AbortSignal.timeout(timeoutMs),
   });
 
@@ -877,21 +878,20 @@ function extractClinicalBula(payload: unknown): {
   return { root, bula, sections };
 }
 
-/**
- * Fetches a structured ANVISA bula from Prescri API for a selected Brazilian medication.
- * Falls back to `/busca` slug resolution if the provided slug is missing, returns 404,
- * or returns HTTP 200 without structured clinical sections.
- */
-export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRecord> {
-  const apiKey = getPrescriApiKey();
-  if (!apiKey) {
-    return emptyLabelRecord(
-      drug,
-      "MISSING_API_KEY",
-      "A consulta às bulas da ANVISA requer PRESCRI_API_KEY configurada no servidor."
-    );
-  }
+class UncacheablePrescriBulaResult extends Error {
+  readonly record: DrugLabelRecord;
 
+  constructor(record: DrugLabelRecord) {
+    super("UNCACHEABLE_PRESCRI_BULA_RESULT");
+    this.name = "UncacheablePrescriBulaResult";
+    this.record = record;
+  }
+}
+
+async function fetchPrescriBulaUncached(
+  drug: SelectedDrug,
+  apiKey: string
+): Promise<DrugLabelRecord> {
   const deadline = Date.now() + TOTAL_FETCH_BUDGET_MS;
   let resolvedSlug = (
     drug.slug?.trim() || slugifyPortuguese(drug.normalizedName || drug.name)
@@ -995,7 +995,12 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
         }
       }
 
+      let fallbackAttempts = 0;
+
       for (const query of fallbackQueries) {
+        if (parsedBula || fallbackAttempts >= MAX_FALLBACK_BULA_ATTEMPTS) {
+          break;
+        }
         const searchTimeoutMs = getRemainingTimeoutMs();
         if (searchTimeoutMs === null) {
           return emptyLabelRecord(
@@ -1006,27 +1011,35 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
         }
 
         const candidates = await searchPrescriDrugs(query, searchTimeoutMs);
-        const untriedCandidates = candidates.filter((candidate) => {
-          const slug = candidate.slug?.trim().toLowerCase();
-          return Boolean(slug) && !triedSlugs.has(slug!);
-        });
-        const matchedCandidate = pickMatchingPrescriCandidate(
-          drug,
-          untriedCandidates
-        );
-        const fallbackSlug = matchedCandidate?.slug?.trim().toLowerCase();
-        if (!fallbackSlug) continue;
 
-        const retry = await tryFetchBula(fallbackSlug);
-        if (retry.ok) {
-          resolvedSlug = retry.slug;
-          parsedBula = retry.parsed;
-          break;
+        while (fallbackAttempts < MAX_FALLBACK_BULA_ATTEMPTS) {
+          const untriedCandidates = candidates.filter((candidate) => {
+            const slug = candidate.slug?.trim().toLowerCase();
+            return Boolean(slug) && !triedSlugs.has(slug!);
+          });
+          const matchedCandidate = pickMatchingPrescriCandidate(
+            drug,
+            untriedCandidates
+          );
+          const fallbackSlug = matchedCandidate?.slug?.trim().toLowerCase();
+          if (!fallbackSlug) break;
+
+          fallbackAttempts += 1;
+          const retry = await tryFetchBula(fallbackSlug);
+          if (retry.ok) {
+            resolvedSlug = retry.slug;
+            parsedBula = retry.parsed;
+            break;
+          }
+          if (retry.earlyReturn) {
+            return retry.earlyReturn;
+          }
+          if (lastStatus !== 404 && lastStatus !== 200) {
+            break;
+          }
         }
-        if (retry.earlyReturn) {
-          return retry.earlyReturn;
-        }
-        if (lastStatus !== 404 && lastStatus !== 200) {
+
+        if (parsedBula || (lastStatus !== 404 && lastStatus !== 200)) {
           break;
         }
       }
@@ -1137,4 +1150,88 @@ export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRec
       sections.boxed_warning.length > 0 ? sections.boxed_warning.join(" ") : null,
     sections,
   };
+}
+
+const getCachedPrescriBula = unstable_cache(
+  async (
+    normalizedName: string,
+    slug: string,
+    rxcui: string
+  ): Promise<DrugLabelRecord> => {
+    const apiKey = getPrescriApiKey();
+    if (!apiKey) {
+      throw new UncacheablePrescriBulaResult(
+        emptyLabelRecord(
+          {
+            rxcui,
+            slug: slug || undefined,
+            name: normalizedName,
+            normalizedName,
+          },
+          "MISSING_API_KEY",
+          "A consulta às bulas da ANVISA requer PRESCRI_API_KEY configurada no servidor."
+        )
+      );
+    }
+
+    const record = await fetchPrescriBulaUncached(
+      {
+        rxcui,
+        slug: slug || undefined,
+        name: normalizedName,
+        normalizedName,
+      },
+      apiKey
+    );
+
+    if (!record.found) {
+      throw new UncacheablePrescriBulaResult(record);
+    }
+
+    return record;
+  },
+  ["prescri-bula-v1"],
+  { revalidate: CACHE_TTL_SECONDS }
+);
+
+/**
+ * Fetches a structured ANVISA bula from Prescri API for a selected Brazilian medication.
+ * Falls back to `/busca` slug resolution if the provided slug is missing, returns 404,
+ * or returns HTTP 200 without structured clinical sections.
+ * Only populated clinical bulas (`found: true`) are cached for 7 days via `unstable_cache`,
+ * so empty 200 shells and transient upstream errors are never pinned in cache.
+ */
+export async function fetchPrescriBula(drug: SelectedDrug): Promise<DrugLabelRecord> {
+  const apiKey = getPrescriApiKey();
+  if (!apiKey) {
+    return emptyLabelRecord(
+      drug,
+      "MISSING_API_KEY",
+      "A consulta às bulas da ANVISA requer PRESCRI_API_KEY configurada no servidor."
+    );
+  }
+
+  const normalizedName = (drug.normalizedName || drug.name).trim().toLowerCase();
+  const normalizedSlug = (drug.slug ?? "").trim().toLowerCase();
+  const normalizedRxcui = (drug.rxcui ?? "").trim();
+
+  try {
+    const cached = await getCachedPrescriBula(
+      normalizedName,
+      normalizedSlug,
+      normalizedRxcui
+    );
+    return {
+      ...cached,
+      queryName: drug.name,
+    };
+  } catch (error) {
+    if (error instanceof UncacheablePrescriBulaResult) {
+      return {
+        ...error.record,
+        queryName: drug.name,
+      };
+    }
+    return fetchPrescriBulaUncached(drug, apiKey);
+  }
 }

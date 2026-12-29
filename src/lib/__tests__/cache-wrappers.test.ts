@@ -31,7 +31,7 @@ vi.mock("next/cache", () => ({
 }));
 
 import { fetchOpenFdaLabel } from "@/lib/openfda";
-import { searchPrescriDrugs } from "@/lib/prescri";
+import { fetchPrescriBula, searchPrescriDrugs } from "@/lib/prescri";
 import { searchRxNormDrugsWithMeta } from "@/lib/rxnorm";
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -304,6 +304,93 @@ describe("unstable_cache wrappers", () => {
       expect(first).toEqual([]);
       expect(second).toEqual([]);
       expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(cacheStore.size).toBe(0);
+    });
+  });
+
+  describe("prescri (fetchPrescriBula)", () => {
+    it("caches populated BR bulas for 7 days and preserves caller queryName", async () => {
+      process.env.PRESCRI_API_KEY = "test-prescri-key";
+
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse({
+          dados: {
+            principio: { nome: "varfarina sódica" },
+            bula_fonte: { medicamento_nome: "MAREVAN" },
+            secoes: [
+              {
+                codigo: "INTERACOES",
+                texto: "Evite uso concomitante com AINEs.",
+              },
+            ],
+          },
+        })
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      const first = await fetchPrescriBula({
+        rxcui: "",
+        slug: "varfarina-sodica",
+        name: "Varfarina Sódica",
+        normalizedName: "varfarina sódica",
+      });
+      const second = await fetchPrescriBula({
+        rxcui: "",
+        slug: "varfarina-sodica",
+        name: "varfarina sódica",
+        normalizedName: "varfarina sódica",
+      });
+
+      expect(first.found).toBe(true);
+      expect(second.found).toBe(true);
+      expect(second.queryName).toBe("varfarina sódica");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const entry = Array.from(cacheStore.entries()).find(([k]) =>
+        k.startsWith("prescri-bula-v1::")
+      );
+      expect(entry?.[1].revalidate).toBe(86400 * 7);
+    });
+
+    it("does not cache empty-shell 200 bulas or transient upstream errors", async () => {
+      process.env.PRESCRI_API_KEY = "test-prescri-key";
+
+      const emptyMock = vi.fn().mockImplementation((input: string | URL) => {
+        const url = String(input);
+        if (url.includes("/busca?")) {
+          return Promise.resolve(jsonResponse({ resultados: [] }));
+        }
+        return Promise.resolve(
+          jsonResponse({
+            dados: {
+              principio: { nome: "varfarina" },
+              tem_conteudo: false,
+              bula_fonte: null,
+              secoes: [],
+            },
+          })
+        );
+      });
+      vi.stubGlobal("fetch", emptyMock);
+
+      const first = await fetchPrescriBula({
+        rxcui: "",
+        slug: "varfarina",
+        name: "Varfarina",
+        normalizedName: "varfarina",
+      });
+      const callsAfterFirst = emptyMock.mock.calls.length;
+      const second = await fetchPrescriBula({
+        rxcui: "",
+        slug: "varfarina",
+        name: "Varfarina",
+        normalizedName: "varfarina",
+      });
+
+      expect(first.found).toBe(false);
+      expect(first.errorCode).toBe("NOT_FOUND");
+      expect(second.found).toBe(false);
+      expect(emptyMock.mock.calls.length).toBe(callsAfterFirst * 2);
       expect(cacheStore.size).toBe(0);
     });
   });
